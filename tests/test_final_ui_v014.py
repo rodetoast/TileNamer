@@ -66,7 +66,9 @@ def test_editor_menus_and_help_content(tmp_path: Path) -> None:
     ]
     assert menu_texts(window, "editMenu") == ["실행 취소", "다시 실행"]
     assert "Aseprite 자동 새로고침" in menu_texts(window, "viewMenu")
-    assert menu_texts(window, "helpMenu") == ["TileNamer 사용법", "단축키", "진단 / 작업 기록", "TileNamer 정보"]
+    assert menu_texts(window, "helpMenu") == [
+        "TileNamer 사용법", "단축키", "진단 / 작업 기록", "개발자 콘솔", "TileNamer 정보",
+    ]
 
     help_dialog = window.create_help_dialog()
     help_text = help_dialog.findChild(QTextBrowser, "helpBrowser").toPlainText()

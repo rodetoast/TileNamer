@@ -53,6 +53,26 @@ GUI를 열지 않고 설치 상태만 확인하려면 `run_app.bat --check`를 �
 
 `run_app.bat --version`은 소스 버전, `run_app.bat --diagnostics`는 리소스 검사와 Aseprite 탐색 결과를 JSON으로 표시합니다. 호스트는 실행하지 않으며 필수 리소스 검사 실패는 종료 코드 1입니다. `도움말 > 진단 / 작업 기록`에서 결과를 복사하거나 로컬 기록 폴더를 열 수 있습니다. 일반 Windows GUI 시작 시 사용자 데이터의 `SOUTHPAW GAMES/TileNamer/diagnostics` 아래에 용량 제한이 있는 작업 기록이 저장됩니다.
 
+### 개발자 콘솔과 CLI
+
+`도움말 > 개발자 콘솔`이나 `run_app.bat --debug-console`로 콘솔을 엽니다. 콘솔의 체크박스, `log on` 또는 시작 시 `--debug`로 해당 세션의 상세 로그를 켤 수 있습니다. 실패 단계, 종료 코드, PNG·JSON 생성 여부, 출력 유무 및 소요 시간을 기록합니다. 회전 로그와 명령 결과에서는 원본 경로·레이어 이름·CLI 원문을 제외합니다. 오류 팝업의 상세 보기와 복사에는 로컬 CLI 응답이 포함될 수 있으므로 공유 전에 내용을 확인하세요.
+
+| 명령 | 동작 |
+| --- | --- |
+| `help`, `status` | 명령 목록과 현재 이미지 크기, 격자, 등록 수, 테마 및 변경 상태 조회 |
+| `load <파일 경로>` | 실제 이미지/Aseprite 로드. GUI 콘솔에서는 저장하지 않은 작업이 있으면 중단 |
+| `layers`, `layer <번호> <on\|off>` | 현재 레이어 번호와 표시 상태 조회 및 실제 재렌더 |
+| `grid image`, `grid document`, `grid layer <번호>` | 사용 가능한 격자 기준 선택. GUI에서는 기존 변경 확인 절차 적용 |
+| `preview <세트> [패턴]` | 현재 이미지의 실제 배치 계산 및 역할·셀 수 조회. 예를 들어 `preview Solid 외곽` |
+| `capture <새 PNG 경로>`, `capture-preview <새 PNG 경로>` | 주 창 또는 미리보기의 Qt 콘텐츠 캡처. 기존 파일 덮어쓰기를 거부하며 Windows 제목 표시줄은 캡처 범위 밖 |
+| `log on`, `log off` | 현재 프로세스의 상세 기록 전환 |
+
+자동 검증은 Python에서 `main.py --debug-command`를 반복해 한 세션에서 순서대로 실행합니다. 기본은 화면이 없는 Qt 세션과 임시 설정입니다. 명령별 JSON 한 줄을 출력하고 첫 실패에서 중단합니다. 모두 성공하면 종료 코드 0, 실패하면 1을 반환합니다. 해당 실행의 작업 기록을 로컬 회전 로그에도 남기려면 시작할 때 `--debug`를 지정합니다. 캡처에 포함되는 작업 이미지와 레이어 이름은 공개 전에 검토하세요.
+
+```powershell
+python main.py --debug-command 'load C:\QA\synthetic sheet.aseprite' --debug-command layers --debug-command 'layer 2 off' --debug-command 'grid document' --debug-command 'preview Solid' --debug-command 'capture-preview C:\QA\preview.png'
+```
+
 향후 Windows EXE를 만들 때는 루트의 다중 해상도 `icon.ico`를 정식 아이콘으로 사용해
 `PyInstaller --icon=icon.ico ...` 또는 spec 파일의 `icon='icon.ico'`를 지정해야 합니다.
 이번 소스 체크포인트에는 EXE 빌드 결과물을 포함하지 않습니다.

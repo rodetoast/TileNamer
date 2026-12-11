@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
+from .windows_theme import WindowsCaptionTheme
+
 
 @dataclass(frozen=True)
 class ThemeColors:
@@ -140,6 +142,10 @@ def apply_application_theme(application: QApplication | None, theme: str) -> Non
     application.setPalette(application_palette(normalized))
     application.setStyleSheet(auxiliary_stylesheet(normalized))
     application.setProperty("tilenamerTheme", normalized)
+    captions = getattr(application, "tilenamer_captions", None)
+    if captions is None:
+        captions = application.tilenamer_captions = WindowsCaptionTheme(application)
+    captions.sync(normalized == "dark")
 
 
 def apply_product_font(application: QApplication, root: Path) -> None:

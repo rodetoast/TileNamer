@@ -40,7 +40,7 @@ from .grid import GridReference
 from .help_content import HELP_HTML, SHORTCUTS_HTML
 from .image_loader import (
     ASEPRITE_EXTENSIONS, RASTER_EXTENSIONS, SUPPORTED_EXTENSIONS, AsepriteLayer,
-    LoadedSource, load_source_document,
+    AsepriteLoadError, LoadedSource, load_source_document,
 )
 from .model import AssetAssignment, AssignmentModel, normalized_region
 from .placement import AssignmentIdentity, PlacementCell
@@ -745,6 +745,7 @@ class MainWindow(QMainWindow):
         self.shortcuts_action = action("단축키", self.show_shortcuts_dialog)
         self.about_action = action("TileNamer 정보", self.show_about_dialog)
         self.diagnostics_action = action("진단 / 작업 기록", self.show_diagnostics_dialog)
+        self.debug_console_action = action("개발자 콘솔", self.show_debug_console)
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("파일")
@@ -783,6 +784,7 @@ class MainWindow(QMainWindow):
         help_menu.setObjectName("helpMenu")
         help_menu.addActions((self.help_action, self.shortcuts_action))
         help_menu.addAction(self.diagnostics_action)
+        help_menu.addAction(self.debug_console_action)
         help_menu.addSeparator()
         help_menu.addAction(self.about_action)
 
@@ -1736,6 +1738,33 @@ class MainWindow(QMainWindow):
         layout.addWidget(buttons)
         dialog.show()
 
+    def show_debug_console(self) -> None:
+        from .debug_console import DebugConsole
+
+        if not hasattr(self, "_debug_console"):
+            self._debug_console = DebugConsole(self)
+        self._debug_console.show()
+        self._debug_console.raise_()
+
+    def _show_source_error(self, title: str, error: Exception) -> None:
+        if not isinstance(error, AsepriteLoadError):
+            QMessageBox.critical(self, title, str(error))
+            return
+        box = QMessageBox(QMessageBox.Icon.Critical, title, str(error), parent=self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setInformativeText(
+            f"{error.action}\n\n상세 정보에는 로컬 경로가 포함될 수 있습니다. 공유 전 확인하세요."
+        )
+        box.setDetailedText(error.detail)
+        copy = box.addButton("오류 복사", QMessageBox.ButtonRole.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(
+            f"{error}\n{error.action}\n\n{error.detail}"
+        ))
+        close = box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        box.setEscapeButton(close)
+        box.setDefaultButton(close)
+        box.exec()
+
     def _set_zoom(self, zoom: float, anchor: QPoint | None = None) -> None:
         old_zoom = self.canvas.zoom
         old_zoom = old_zoom if old_zoom else 1.0
@@ -2192,7 +2221,7 @@ class MainWindow(QMainWindow):
             candidate = load_source_document(resolved, visibility, corrections)
         except Exception as error:
             record_event("source_load", "failed", error=error)
-            QMessageBox.critical(self, "불러오기 실패", str(error))
+            self._show_source_error("불러오기 실패", error)
             return False
         if same_path:
             mode = "keep"
@@ -2215,7 +2244,7 @@ class MainWindow(QMainWindow):
                 )
             except Exception as error:
                 record_event("source_load", "failed", error=error)
-                QMessageBox.critical(self, "불러오기 실패", str(error))
+                self._show_source_error("불러오기 실패", error)
                 return False
         if mode == "keep":
             reference = self.grid_reference if preserve_grid else GridReference()
@@ -2240,7 +2269,8 @@ class MainWindow(QMainWindow):
             )
         return True
 
-    def _load_source(self, path: Path, keep_assignments: bool = False) -> bool:
+    def _load_source(self, path: Path, keep_assignments: bool = False, *,
+                     show_error: bool = True) -> bool:
         """테스트와 프로젝트 로드용 명시적 공통 로드 진입점."""
         try:
             candidate = load_source_document(
@@ -2251,7 +2281,9 @@ class MainWindow(QMainWindow):
             )
         except Exception as error:
             record_event("source_load", "failed", error=error)
-            QMessageBox.critical(self, "불러오기 실패", str(error))
+            if not show_error:
+                raise
+            self._show_source_error("불러오기 실패", error)
             return False
         if keep_assignments and self._incompatible_assignments(candidate.image):
             QMessageBox.warning(self, "Assignment 유지 불가", "원본 범위를 벗어나는 Assignment가 있습니다.")
@@ -2259,6 +2291,7 @@ class MainWindow(QMainWindow):
         self._apply_source(
             path.resolve(), candidate, keep_assignments,
             preserve_grid_settings=keep_assignments,
+            notify_mismatch=show_error,
         )
         return True
 
@@ -2636,7 +2669,8 @@ class MainWindow(QMainWindow):
             self._sync_layer_tree()
             QMessageBox.critical(self, "레이어 변경 실패", str(error))
 
-    def _restore_layer_visibility(self, visibility: dict[str, bool], show_error: bool = True) -> bool:
+    def _restore_layer_visibility(self, visibility: dict[str, bool], show_error: bool = True, *,
+                                  raise_error: bool = False) -> bool:
         if self.source_path is None or self.source_path.suffix.lower() not in ASEPRITE_EXTENSIONS:
             return False
         try:
@@ -2645,8 +2679,10 @@ class MainWindow(QMainWindow):
             candidate_qimage = ImageQt(candidate.image).copy()
         except Exception as error:
             record_event("layer_render", "failed", error=error)
+            if raise_error:
+                raise
             if show_error:
-                QMessageBox.critical(self, "레이어 렌더 실패", str(error))
+                self._show_source_error("레이어 렌더 실패", error)
             return False
         horizontal = self.viewport_scroll.horizontalScrollBar().value()
         vertical = self.viewport_scroll.verticalScrollBar().value()
@@ -2668,6 +2704,7 @@ class MainWindow(QMainWindow):
         self.viewport_scroll.verticalScrollBar().setValue(vertical)
         self._set_image_status()
         self.refresh_assignments()
+        record_event("layer_render", "ok", count=len(self.layers))
         return True
 
     def _flatten_layers(self) -> list[AsepriteLayer]:
@@ -3263,7 +3300,7 @@ class MainWindow(QMainWindow):
             self._sync_project_dirty_state()
             self._update_output_bar()
         except Exception as error:
-            QMessageBox.critical(self, "프로젝트 불러오기 실패", str(error))
+            self._show_source_error("프로젝트 불러오기 실패", error)
 
     def export_all(self) -> None:
         self._export(None)

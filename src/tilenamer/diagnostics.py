@@ -14,7 +14,7 @@ from PySide6.QtCore import QStandardPaths
 from . import __version__
 from .config import load_categories
 from .guides import load_guide_registry
-from .image_loader import find_aseprite
+from .image_loader import AsepriteLoadError, find_aseprite
 from .resources import icon_path
 
 
@@ -22,6 +22,7 @@ _logger = logging.getLogger("tilenamer.operations")
 _logger.propagate = False
 _logger.addHandler(logging.NullHandler())
 _session = uuid4().hex
+_debug_enabled = False
 
 
 def log_directory() -> Path:
@@ -29,7 +30,8 @@ def log_directory() -> Path:
     return Path(base) / "SOUTHPAW GAMES" / "TileNamer" / "diagnostics"
 
 
-def start_local_log() -> None:
+def start_local_log(debug: bool = False) -> None:
+    set_debug_logging(debug)
     if any(isinstance(handler, RotatingFileHandler) for handler in _logger.handlers):
         return
     try:
@@ -46,11 +48,21 @@ def start_local_log() -> None:
     record_event("startup", "started")
 
 
+def set_debug_logging(enabled: bool) -> None:
+    global _debug_enabled
+    _debug_enabled = enabled
+
+
+def debug_logging_enabled() -> bool:
+    return _debug_enabled
+
+
 def record_event(operation: str, result: str, *, count: int | None = None,
                  error: Exception | None = None) -> None:
     data = {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "app_id": "tilenamer", "version": __version__, "session": _session,
+        "level": "ERROR" if error else "INFO",
         "operation": operation, "result": result,
     }
     if count is not None:
@@ -60,6 +72,10 @@ def record_event(operation: str, result: str, *, count: int | None = None,
         data["error_type"] = type(cause).__name__
         if isinstance(cause, OSError) and cause.errno is not None:
             data["errno"] = cause.errno
+        if isinstance(error, AsepriteLoadError):
+            data["aseprite"] = {"code": error.info["code"], "stage": error.info["stage"]}
+            if _debug_enabled:
+                data["aseprite"].update(error.info)
     _logger.info(json.dumps(data, ensure_ascii=True))
 
 
