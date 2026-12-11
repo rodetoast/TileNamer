@@ -1,6 +1,23 @@
 from __future__ import annotations
 
 
+def _grid_diagrams(*examples) -> str:
+    columns = []
+    for title, selected, origin in examples:
+        rows = []
+        for y in range(3):
+            cells = []
+            for x in range(3):
+                color = "#7146bd" if (x, y) in selected else "#ddd8e9"
+                marker = "+" if (x, y) == origin else "&nbsp;"
+                cells.append(f'<td width="18" height="18" align="center" bgcolor="{color}">'
+                             f'<span style="color:#302743">{marker}</span></td>')
+            rows.append("<tr>" + "".join(cells) + "</tr>")
+        columns.append(f'<td width="200"><b>{title}</b><br><table cellspacing="2">'
+                       + "".join(rows) + "</table></td>")
+    return '<table cellspacing="8"><tr>' + "".join(columns) + "</tr></table>"
+
+
 HELP_HTML = """
 <h1>TileNamer 사용법</h1>
 <h2>1. 시작하기</h2>
@@ -24,6 +41,10 @@ HELP_HTML = """
 드래그하면서 지나간 Grid cell만 추가하므로 ㄴ자, ㄷ자, 계단형도 만들 수 있습니다.
 셀 그리기 도중 <b>Ctrl</b>을 누른 채 지나가면 해당 셀을 현재 preview에서 제거합니다.
 같은 Shape를 다시 선택하면 해제되며, 다른 category의 동일 Shape를 선택하면 이동합니다.</p>
+""" + _grid_diagrams(
+    ("사각형 · 전체 범위", {(x, y) for y in range(2) for x in range(3)}, None),
+    ("셀 그리기 · 지나간 셀", {(0, 0), (0, 1), (0, 2), (1, 2), (2, 2)}, None),
+) + """
 
 <h2>5. 멀티셀 타일</h2>
 <ul>
@@ -55,6 +76,11 @@ Layer를 왼쪽으로, 보정 Y의 양수는 위쪽으로 이동하며 0이면 �
 Document/Tilemap Grid 근거로 필요한 보정값을 계산합니다.</p>
 <p>레이어 탭의 <b>고급 정렬 설정</b>을 펼치면 자동 감지 상태와 수동 격자 원점을 확인할 수
 있습니다. 격자 원점은 자를 위치만 바꾸며 레이어 픽셀은 움직이지 않습니다.</p>
+""" + _grid_diagrams(
+    ("격자 원점 이동 · 픽셀 고정", {(1, 1)}, (1, 0)),
+    ("픽셀 이동 · 격자 원점 고정", {(0, 1)}, (0, 0)),
+) + """
+<p>합성 그림에서 +는 절단 격자 원점, 보라색 칸은 레이어 픽셀의 위치입니다.</p>
 
 <h2>10. 리소스 교체</h2>
 <p>기존 태그, Assignment, 선택 영역을 유지하고 Source 이미지나 Aseprite만 교체합니다.

@@ -350,8 +350,11 @@ def test_footer_separates_solid_fallback_from_missing_in_both_themes(
     )
     assert window.summary_label.isVisible()
     assert not window.details_scroll.isVisible()
-    assert "Solid_LeftBridge" not in window.missing_label.text()
-    assert "Solid_LeftBridge → Solid_Left" in window.fallback_label.text()
+    rows = [window.details_scroll.topLevelItem(i)
+            for i in range(window.details_scroll.topLevelItemCount())]
+    assert all(row.text(1) != "Solid_LeftBridge" for row in rows if row.text(0) == "누락")
+    assert any(row.text(0) == "대체" and row.text(1) == "Solid_LeftBridge → Solid_Left"
+               and row.text(2) == "1" for row in rows)
     assert window.summary_label.palette().color(window.summary_label.foregroundRole()).isValid()
     window.close()
 

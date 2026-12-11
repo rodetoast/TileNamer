@@ -730,7 +730,9 @@ def test_wall_diagonal_fallback_hover_and_click_navigate_missing_role(
     preview.family_combo.setCurrentText("Wall")
     wait_for_preview()
     assert preview.summary_label.text() == "준비된 역할 13 / 15 · 대체 셀 2 · 누락 셀 2"
-    assert "Wall_InnerSlash" in preview.fallback_warning_label.text()
+    assert any(row.text(0) == "대체 경고" and row.text(1).startswith("Wall_InnerSlash →")
+               for row in (preview.details_scroll.topLevelItem(i)
+                           for i in range(preview.details_scroll.topLevelItemCount())))
     fallback = next(cell for cell in preview.canvas.result.cells
                     if cell.fallback_for == "Wall_InnerBackslash")
     move_mouse(preview.canvas, preview.canvas.logical_cell_center(fallback.occupied_cells[0]))

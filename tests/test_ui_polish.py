@@ -4,11 +4,13 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QHeaderView
 
 from tilenamer.image_loader import AsepriteLayer, LoadedSource
-from tilenamer.ui import MainWindow
+from tilenamer.placement_window import ContentAwareComboBox
+from tilenamer.ui import GridReferenceComboBox, LayerSpinBox, MainWindow
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +18,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def app() -> QApplication:
     return QApplication.instance() or QApplication([])
+
+
+def test_closed_edit_controls_pass_wheel_without_changing_values():
+    qt = app()
+    for control in (LayerSpinBox(), GridReferenceComboBox(), ContentAwareComboBox()):
+        if isinstance(control, LayerSpinBox):
+            control.setRange(-31, 31)
+            read = control.value
+        else:
+            control.addItems(["0", "1", "2"])
+            control.setCurrentIndex(1)
+            read = control.currentIndex
+        before = read()
+        event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, 120),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        qt.sendEvent(control, event)
+        assert not event.isAccepted() and read() == before
+        if isinstance(control, ContentAwareComboBox):
+            control.show()
+            control.showPopup()
+            assert control.view().isVisible()
+            control.hidePopup()
+        control.close()
 
 
 def icon_border_rgb(window: MainWindow, row: int) -> tuple[int, int, int]:
@@ -102,6 +128,16 @@ def test_layer_panel_readability_alignment_section_and_history_buttons(tmp_path:
     assert window.selected_layer_name.toolTip() == leaf.toolTip(0)
     assert window.layer_offset_x.isEnabled() and window.layer_offset_y.isEnabled()
     assert window.layer_grid_x.isEnabled() and window.layer_grid_y.isEnabled()
+    window.resize(window.minimumSize())
+    window.left_tabs.setCurrentIndex(1)
+    window.advanced_layer_settings.setChecked(True)
+    window.show()
+    qt.processEvents()
+    viewport = window.left_tabs.currentWidget().viewport()
+    for control in (window.layer_grid_x, window.layer_grid_y,
+                    window.layer_offset_x, window.layer_offset_y):
+        left = control.mapTo(viewport, QPoint()).x()
+        assert 0 <= left and left + control.width() <= viewport.width()
     assert not hasattr(window, "alignment_correction_check")
     assert window.auto_alignment_button.text() == "기준 격자에 자동 맞춤"
 

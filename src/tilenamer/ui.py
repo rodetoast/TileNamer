@@ -59,6 +59,15 @@ ROLE_LOCATE_FLASH = ROLE_TEMPORARY_TAG + 1
 
 
 class LayerSpinBox(QSpinBox):
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        size = super().minimumSizeHint()
+        text_width = self.fontMetrics().horizontalAdvance(f"{self.minimum()}{self.suffix()}")
+        size.setWidth(text_width + 48)
+        return size
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSizeHint()
+
     def wheelEvent(self, event) -> None:  # noqa: N802
         # Scrolling the settings panel must not edit a layer coordinate.
         event.ignore()
@@ -944,17 +953,22 @@ class MainWindow(QMainWindow):
         self.layer_tree = QTreeWidget()
         self.layer_tree.setColumnCount(2)
         self.layer_tree.setHeaderLabels(["레이어", "격자"])
-        self.layer_tree.setMinimumHeight(112)
         self.layer_tree.header().setStretchLastSection(False)
         self.layer_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.layer_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         self.layer_tree.header().resizeSection(1, 82)
         self.layer_tree.setIndentation(14)
         self.layer_tree.setUniformRowHeights(True)
+        self.layer_tree.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.layer_tree.header().setStretchLastSection(False)
+        self.layer_tree.itemExpanded.connect(self._size_layer_tree)
+        self.layer_tree.itemCollapsed.connect(self._size_layer_tree)
         self.layer_tree.itemChanged.connect(self._layer_item_changed)
         self.layer_tree.currentItemChanged.connect(self._layer_selection_changed)
         layer_layout.addWidget(self.layer_tree)
         self.advanced_layer_settings = QGroupBox("고급 정렬 설정")
+        self.advanced_layer_settings.setObjectName("advancedLayerSettings")
+        self.advanced_layer_settings.setFlat(True)
         self.advanced_layer_settings.setCheckable(True)
         self.advanced_layer_settings.setChecked(False)
         advanced_layout = QVBoxLayout(self.advanced_layer_settings)
@@ -971,20 +985,20 @@ class MainWindow(QMainWindow):
         layer_grid_controls = QGridLayout()
         layer_grid_controls.setHorizontalSpacing(8)
         layer_grid_controls.setVerticalSpacing(5)
-        layer_grid_controls.addWidget(QLabel("격자 X"), 0, 0)
+        layer_grid_controls.addWidget(QLabel("X"), 0, 0)
         self.layer_grid_x = LayerSpinBox()
         self.layer_grid_x.setRange(-31, 31)
         self.layer_grid_x.setSuffix(" px")
         self.layer_grid_x.setToolTip("선택 Layer의 32×32 격자 X 원점입니다. Layer 픽셀은 이동하지 않습니다.")
         self.layer_grid_x.valueChanged.connect(self._layer_grid_origin_edited)
         layer_grid_controls.addWidget(self.layer_grid_x, 0, 1)
-        layer_grid_controls.addWidget(QLabel("격자 Y"), 1, 0)
+        layer_grid_controls.addWidget(QLabel("Y"), 0, 2)
         self.layer_grid_y = LayerSpinBox()
         self.layer_grid_y.setRange(-31, 31)
         self.layer_grid_y.setSuffix(" px")
         self.layer_grid_y.setToolTip("선택 Layer의 32×32 격자 Y 원점입니다. Layer 픽셀은 이동하지 않습니다.")
         self.layer_grid_y.valueChanged.connect(self._layer_grid_origin_edited)
-        layer_grid_controls.addWidget(self.layer_grid_y, 1, 1)
+        layer_grid_controls.addWidget(self.layer_grid_y, 0, 3)
         advanced_layout.addLayout(layer_grid_controls)
         self.layer_grid_reset = QPushButton("격자값 초기화")
         self.layer_grid_reset.setToolTip("일반 Layer는 (0,0), Tilemap은 native Grid 값으로 복원합니다.")
@@ -1009,7 +1023,7 @@ class MainWindow(QMainWindow):
         offset_grid = QGridLayout()
         offset_grid.setHorizontalSpacing(8)
         offset_grid.setVerticalSpacing(5)
-        offset_grid.addWidget(QLabel("보정 X"), 0, 0)
+        offset_grid.addWidget(QLabel("X"), 0, 0)
         self.layer_offset_x = LayerSpinBox()
         self.layer_offset_x.setRange(-31, 31)
         self.layer_offset_x.setSuffix(" px")
@@ -1017,14 +1031,14 @@ class MainWindow(QMainWindow):
         self.layer_offset_x.valueChanged.connect(self._layer_offset_edited)
         self.layer_offset_x.editingFinished.connect(self._alignment_edit_finished)
         offset_grid.addWidget(self.layer_offset_x, 0, 1)
-        offset_grid.addWidget(QLabel("보정 Y"), 1, 0)
+        offset_grid.addWidget(QLabel("Y"), 0, 2)
         self.layer_offset_y = LayerSpinBox()
         self.layer_offset_y.setRange(-31, 31)
         self.layer_offset_y.setSuffix(" px")
         self.layer_offset_y.setToolTip("양수는 레이어를 위쪽으로, 음수는 아래쪽으로 이동합니다.")
         self.layer_offset_y.valueChanged.connect(self._layer_offset_edited)
         self.layer_offset_y.editingFinished.connect(self._alignment_edit_finished)
-        offset_grid.addWidget(self.layer_offset_y, 1, 1)
+        offset_grid.addWidget(self.layer_offset_y, 0, 3)
         advanced_layout.addLayout(offset_grid)
         self.layer_offset_reset = QPushButton("정렬값 초기화")
         self.layer_offset_reset.clicked.connect(self._reset_layer_offset)
@@ -1036,6 +1050,13 @@ class MainWindow(QMainWindow):
         self.advanced_layer_settings.toggled.connect(self._set_advanced_layer_settings_visible)
         self._set_advanced_layer_settings_visible(False)
         layer_layout.addWidget(self.advanced_layer_settings)
+        layer_layout.addStretch()
+        for label, spin, axis in (
+            ("격자", self.layer_grid_x, "X"), ("격자", self.layer_grid_y, "Y"),
+            ("보정", self.layer_offset_x, "X"), ("보정", self.layer_offset_y, "Y"),
+        ):
+            spin.setObjectName("layerCoordinate")
+            spin.setAccessibleName(f"{label} {axis}")
         layer_scroll = QScrollArea()
         layer_scroll.setObjectName("layerSettingsScroll")
         layer_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1160,16 +1181,18 @@ class MainWindow(QMainWindow):
         right_title.setObjectName("panelTitle")
         right_header.addWidget(right_title)
         right_header.addStretch(1)
-        self.total_assignment_label = QLabel("0")
+        self.total_assignment_label = QLabel("전체 0개")
         self.total_assignment_label.setObjectName("headerCount")
         right_header.addWidget(self.total_assignment_label)
         right_layout.addLayout(right_header)
-        self.current_label = QLabel("카테고리를 선택하세요")
+        category_row = QHBoxLayout()
+        self.current_label = MiddleElideLabel("카테고리를 선택하세요")
         self.current_label.setObjectName("assignmentCategory")
-        right_layout.addWidget(self.current_label)
+        category_row.addWidget(self.current_label, 1)
         self.assignment_count_label = QLabel("0개")
         self.assignment_count_label.setObjectName("assignmentCount")
-        right_layout.addWidget(self.assignment_count_label)
+        category_row.addWidget(self.assignment_count_label, 0, Qt.AlignmentFlag.AlignRight)
+        right_layout.addLayout(category_row)
         self.assignment_list = QListWidget()
         self.assignment_list.setObjectName("assignmentList")
         self.assignment_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1337,6 +1360,9 @@ class MainWindow(QMainWindow):
             #headerCount, #assignmentCount, #outputSummary {{
                 color: {colors.secondary_text};
             }}
+            #diagnosticStatus[statusTone="success"] {{ color: {colors.success}; }}
+            #diagnosticStatus[statusTone="warning"] {{ color: {colors.warning}; }}
+            #diagnosticStatus[statusTone="error"] {{ color: {colors.error}; }}
             #selectedLayerName {{ color: {colors.secondary_text}; }}
             #selectedLayerName[statusTone="warning"] {{ color: {colors.warning}; }}
             QPushButton#removeButton:enabled {{ color: {colors.error}; }}
@@ -1368,14 +1394,21 @@ class MainWindow(QMainWindow):
             QListWidget::item {{ border-bottom: 1px solid {colors.divider}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{
                 background: {colors.selected}; color: {colors.primary_text};
+            }}
+            QListWidget::item:selected {{
                 border-left: 2px solid {colors.selection_border};
             }}
+            #assignmentList {{ border: 0; }}
+            #advancedLayerSettings {{
+                border: 0; border-top: 1px solid {colors.divider}; margin-top: 8px;
+            }}
+            #advancedLayerSettings::title {{ subcontrol-origin: margin; left: 3px; }}
+            QSpinBox#layerCoordinate {{ padding: 0 3px; min-height: 27px; }}
             #assignmentEmpty {{
                 color: {colors.secondary_text}; border-color: {colors.border};
                 background: {colors.panel};
             }}
-            #selectionControl {{ background: {colors.panel}; border-color: {colors.border}; }}
-            #selectionModeSegment {{ border-color: {colors.border}; }}
+            #selectionControl, #selectionModeSegment {{ background: transparent; border: 0; }}
             #selectionModeSegment QPushButton {{
                 color: {colors.primary_text}; background: {colors.button};
             }}
@@ -1597,6 +1630,7 @@ class MainWindow(QMainWindow):
         browser.setOpenExternalLinks(True)
         layout.addWidget(browser)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("닫기")
         buttons.rejected.connect(dialog.close)
         layout.addWidget(buttons)
         return dialog
@@ -1634,6 +1668,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(description)
         layout.addStretch(1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("닫기")
         buttons.rejected.connect(dialog.close)
         layout.addWidget(buttons)
         return dialog
@@ -1655,29 +1690,42 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.setWindowTitle("TileNamer · 진단 / 작업 기록")
-        dialog.resize(560, 410)
+        dialog.resize(520, 1)
         layout = QVBoxLayout(dialog)
-        intro = QLabel("리소스와 Aseprite 탐색 결과입니다. 호스트 동작은 이 화면에서 시험하지 않습니다.")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-        details = QTextBrowser(dialog)
+        layout.addWidget(QLabel("프로그램 진단", objectName="panelTitle"))
+        layout.addWidget(QLabel(f"TileNamer {report['version']} · 리소스 및 실행 환경",
+                                objectName="assignmentCount"))
         safe_text = json.dumps(report, ensure_ascii=False, indent=2)
         statuses = {
-            "ok": "확인됨", "partial": "일부 확인됨", "unavailable": "찾을 수 없음",
-            "invalid_or_unavailable": "유효하지 않거나 찾을 수 없음",
-            "located": "파일 확인", "located_not_run": "발견 · 실행 미확인",
-            "not_found": "찾을 수 없음", "unknown": "확인 불가",
+            "ok": ("확인됨", "success"), "partial": ("일부 확인됨", "warning"),
+            "unavailable": ("찾을 수 없음", "error"),
+            "invalid_or_unavailable": ("유효하지 않거나 찾을 수 없음", "error"),
+            "located": ("파일 확인", "success"),
+            "located_not_run": ("발견 · 실행 미확인", "warning"),
+            "not_found": ("찾을 수 없음", "warning"), "unknown": ("확인 불가", "warning"),
         }
         rules, guides = report["rules"], report["guides"]
-        details.setPlainText("\n".join((
-            f"TileNamer {report['version']}",
-            f"타일 규칙   {statuses[rules['status']]} · {rules.get('count', 0)}개",
-            f"배치 예시   {statuses[guides['status']]} · {guides['count']}개",
-            f"제품 아이콘   {statuses[report['icon']]}",
-            f"Aseprite   {statuses[report['aseprite']]}",
-        )))
-        layout.addWidget(details, 1)
+        for name, status, count in (
+            ("타일 규칙", rules["status"], rules.get("count")),
+            ("배치 예시", guides["status"], guides["count"]),
+            ("제품 아이콘", report["icon"], None),
+            ("Aseprite", report["aseprite"], None),
+        ):
+            caption, tone = statuses.get(status, statuses["unknown"])
+            row = QHBoxLayout()
+            row.addWidget(QLabel(name), 1)
+            value = QLabel(caption if count is None else f"{caption} · {count}개")
+            value.setObjectName("diagnosticStatus")
+            value.setProperty("statusTone", tone)
+            row.addWidget(value)
+            layout.addLayout(row)
+            line = QFrame(objectName="sectionSeparator")
+            line.setFrameShape(QFrame.Shape.HLine)
+            layout.addWidget(line)
+        layout.addWidget(QLabel("Aseprite 실행 여부는 별도 작업에서 확인합니다.",
+                                objectName="assignmentCount"))
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("닫기")
         copy = buttons.addButton("진단 결과 복사", QDialogButtonBox.ButtonRole.ActionRole)
         copy.clicked.connect(lambda: QApplication.clipboard().setText(safe_text))
         folder = log_directory()
@@ -2222,7 +2270,6 @@ class MainWindow(QMainWindow):
             return
         for child in self.advanced_layer_settings.findChildren(QWidget):
             child.setVisible(visible)
-        self.layer_tree.setMaximumHeight(140 if visible else 16777215)
 
     @staticmethod
     def _normalized_grid_origin(x: int, y: int) -> tuple[int, int]:
@@ -2407,9 +2454,9 @@ class MainWindow(QMainWindow):
             if category == self._assignment_list_category else -1
         )
         assets = self.model.assets(category) if category else []
-        self.current_label.setText(self._display_category(category))
+        self.current_label.setFullText(self._display_category(category))
         self.assignment_count_label.setText(f"{len(assets)}개")
-        self.total_assignment_label.setText(str(output_asset_count(self.model)))
+        self.total_assignment_label.setText(f"전체 {output_asset_count(self.model)}개")
         self.assignment_empty.setVisible(not assets)
         self.assignment_list.setVisible(bool(assets))
         with QSignalBlocker(self.assignment_list):
@@ -2531,7 +2578,20 @@ class MainWindow(QMainWindow):
                     append(self.layer_tree, layer, ())
                 self.layer_tree.expandAll()
         self._updating_layers = False
+        self._size_layer_tree()
         self._layer_selection_changed(self.layer_tree.currentItem())
+
+    def _size_layer_tree(self, *_args) -> None:
+        tree = self.layer_tree
+        item = tree.topLevelItem(0)
+        height = tree.header().sizeHint().height() + tree.frameWidth() * 2
+        for _ in range(5):
+            if item is None:
+                break
+            height += max(tree.sizeHintForIndex(tree.indexFromItem(item)).height(),
+                          tree.fontMetrics().height() + 8)
+            item = tree.itemBelow(item)
+        tree.setFixedHeight(height)
 
     def _iter_layer_items(self):
         def visit(item: QTreeWidgetItem):

@@ -29,6 +29,12 @@ def preferences(path: Path) -> Preferences:
     return Preferences(QSettings(str(path), QSettings.Format.IniFormat))
 
 
+def detail_rows(preview):
+    tree = preview.details_scroll
+    return [tuple(tree.topLevelItem(index).text(col) for col in range(3))
+            for index in range(tree.topLevelItemCount())]
+
+
 def _linear(channel: int) -> float:
     value = channel / 255
     return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
@@ -138,7 +144,7 @@ def test_diagnostic_controls_persist_without_changing_counts_or_actual(tmp_path:
     assert result is not None
     counts = (
         result.missing_counts, result.no_fit_counts, result.fallback_counts,
-        result.ready_roles, preview.summary_label.text(), preview.missing_label.text(),
+        result.ready_roles, preview.summary_label.text(), detail_rows(preview),
     )
     actual_keys = {identity: pixmap.cacheKey() for identity, pixmap in preview.canvas.pixmaps.items()}
 
@@ -151,7 +157,7 @@ def test_diagnostic_controls_persist_without_changing_counts_or_actual(tmp_path:
     assert current is result
     assert (
         current.missing_counts, current.no_fit_counts, current.fallback_counts,
-        current.ready_roles, preview.summary_label.text(), preview.missing_label.text(),
+        current.ready_roles, preview.summary_label.text(), detail_rows(preview),
     ) == counts
     assert {identity: pixmap.cacheKey() for identity, pixmap in preview.canvas.pixmaps.items()} == actual_keys
     assert preview.canvas.diagnostics_enabled is False
@@ -203,7 +209,8 @@ def test_preview_theme_matrix_keeps_controls_and_footer_readable(tmp_path: Path)
         summary = preview.summary_label.text()
         preview.details_toggle.click()
         app().processEvents()
-        assert preview.missing_label.isVisible()
+        assert preview.details_scroll.isVisible()
+        assert detail_rows(preview)[0] == ("누락", "Platform_Center", "9")
         assert preview.details_scroll.height() <= 140
         assert preview.details_scroll.verticalScrollBar().maximum() > 0
         assert preview.summary_label.text() == summary

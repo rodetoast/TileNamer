@@ -12,7 +12,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-    QScrollArea, QSlider, QStyle, QVBoxLayout, QWidget,
+    QAbstractItemView, QHeaderView, QSlider, QStyle, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from .exporter import extract_assignment_image
@@ -696,23 +697,19 @@ class PlacementPreviewWindow(QWidget):
         detail_header.addWidget(self.summary_label, 1)
         detail_header.addWidget(self.details_toggle)
         outer.addLayout(detail_header)
-        self.details_scroll = QScrollArea(objectName="placementDetails")
-        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll = QTreeWidget(objectName="placementDetails")
+        self.details_scroll.setColumnCount(3)
+        self.details_scroll.setHeaderLabels(["상태", "역할", "셀"])
+        self.details_scroll.setRootIsDecorated(False)
+        self.details_scroll.setUniformRowHeights(True)
+        self.details_scroll.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        header = self.details_scroll.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.details_scroll.setMaximumHeight(140)
         self.details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        detail_body = QWidget()
-        detail_layout = QVBoxLayout(detail_body)
-        self.missing_label = QLabel("", objectName="placementMissing")
-        self.no_fit_label = QLabel("", objectName="placementNoFit")
-        self.fallback_label = QLabel("", objectName="placementFallback")
-        self.fallback_warning_label = QLabel("", objectName="placementFallbackWarning")
-        self.optional_label = QLabel("", objectName="placementOptional")
-        for label in (self.missing_label, self.no_fit_label, self.fallback_label,
-                      self.fallback_warning_label, self.optional_label):
-            label.setWordWrap(True)
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            detail_layout.addWidget(label)
-        self.details_scroll.setWidget(detail_body)
         self.details_scroll.hide()
         self.details_toggle.toggled.connect(self.details_scroll.setVisible)
         outer.addWidget(self.details_scroll)
@@ -897,7 +894,7 @@ class PlacementPreviewWindow(QWidget):
         regular, warnings = [], []
         for role, source, count in (result.fallback_counts if result else ()):
             group = warnings if (role, source) in warning_roles else regular
-            group.append(f"{role} → {source} · {count}셀")
+            group.append((f"{role} → {source}", count))
         no_fit_count = sum(count for _, count in no_fit)
         summary = (f"준비된 역할 {ready} / {required} · "
                    f"대체 셀 {result.fallback_cell_count if result else 0} · "
@@ -906,21 +903,31 @@ class PlacementPreviewWindow(QWidget):
             summary += f" · 크기 불일치 {no_fit_count}셀"
         self.summary_label.setText(summary)
         sections = (
-            (self.missing_label, "누락", [f"{role} · {n}셀" for role, n in missing]),
-            (self.no_fit_label, "크기 불일치", [f"{role} · {n}셀" for role, n in no_fit]),
-            (self.fallback_label, "대체", regular),
-            (self.fallback_warning_label, "대체 경고", warnings),
-            (self.optional_label, "선택 역할 미등록", [f"{role} · {n}셀" for role, n in optional]),
+            ("누락", "error", missing),
+            ("크기 불일치", "warning", no_fit),
+            ("대체 경고", "warning", warnings),
+            ("대체", "secondary_text", regular),
+            ("선택 역할 미등록", "secondary_text", optional),
         )
-        rows = 0
-        for label, caption, lines in sections:
-            label.setText("\n".join([caption, *lines]) if lines else "")
-            label.setVisible(bool(lines))
-            rows += len(lines)
+        self.details_scroll.clear()
+        for caption, tone, entries in sections:
+            for role, count in entries:
+                row = QTreeWidgetItem(self.details_scroll, [caption, role, str(count)])
+                row.setData(0, Qt.ItemDataRole.UserRole, tone)
+                row.setToolTip(1, role)
+                row.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        rows = self.details_scroll.topLevelItemCount()
+        self._apply_detail_colors()
         self.details_toggle.setText(f"배치 상세 · {rows}건" if rows else "배치 상세")
         self.details_toggle.setEnabled(bool(rows))
         if not rows:
             self.details_toggle.setChecked(False)
+
+    def _apply_detail_colors(self) -> None:
+        for index in range(self.details_scroll.topLevelItemCount()):
+            row = self.details_scroll.topLevelItem(index)
+            row.setForeground(0, QColor(getattr(self._detail_colors,
+                                               row.data(0, Qt.ItemDataRole.UserRole))))
 
     def update_alpha(self, colors) -> None:
         source = self.source_provider()
@@ -930,6 +937,8 @@ class PlacementPreviewWindow(QWidget):
     def apply_theme(self, theme: str) -> None:
         dark = theme == "dark"
         colors = colors_for(theme)
+        self._detail_colors = colors
+        self._apply_detail_colors()
         window_background = colors.window if dark else colors.panel
         self.setStyleSheet(f"""
             QWidget#placementPreviewWindow {{
@@ -968,17 +977,21 @@ class PlacementPreviewWindow(QWidget):
             #placementEmpty {{ color: {colors.secondary_text}; background: transparent; }}
             #placementSummary {{ color: {colors.primary_text}; font-weight: 600; }}
             #placementTitle {{ color: {colors.primary_text}; font-size: 16px; font-weight: 600; }}
-            #placementDetails {{ border: 1px solid {colors.divider}; }}
-            #placementDetails QWidget {{ background: {colors.field}; }}
+            #placementDetails {{
+                border: 1px solid {colors.divider}; background: {colors.field};
+                color: {colors.primary_text};
+            }}
+            #placementDetails::item {{ min-height: 23px; }}
+            #placementDetails QHeaderView::section {{
+                background: {colors.panel}; color: {colors.secondary_text};
+                padding: 4px 7px; border: 0; border-bottom: 1px solid {colors.divider};
+            }}
             #placementDetails QScrollBar:vertical {{ width: 10px; background: {colors.field}; }}
             #placementDetails QScrollBar::handle:vertical {{
                 background: {colors.border}; min-height: 24px; border-radius: 4px;
             }}
             #placementDetails QScrollBar::add-line:vertical,
             #placementDetails QScrollBar::sub-line:vertical {{ height: 0; }}
-            #placementMissing {{ color: {colors.error}; }}
-            #placementNoFit, #placementFallbackWarning {{ color: {colors.warning}; }}
-            #placementOptional, #placementFallback {{ color: {colors.secondary_text}; }}
         """)
         self._apply_combo_popup_theme(dark)
         self.canvas.set_theme(dark)
