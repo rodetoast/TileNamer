@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import colorsys
+import json
 import re
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .config import CategoryRule, load_categories
 from .custom_tags import validate_temporary_tag
+from .diagnostics import diagnostic_report, log_directory, record_event
 from .exporter import (
     ExportWriteError, build_export_plan, effective_output_directory, export_tiles,
     find_existing_collisions, output_asset_count, snapshot_export_collisions,
@@ -46,7 +48,7 @@ from .placement_window import PlacementPreviewSource, PlacementPreviewWindow
 from .project import TileProject
 from .preferences import Preferences
 from .resources import application_icon
-from .theme import apply_application_theme, colors_for
+from .theme import apply_application_theme, apply_product_font, colors_for
 from .thumbnail import build_assignment_thumbnail, decorate_thumbnail_selection
 
 ROLE_CATEGORY = int(Qt.ItemDataRole.UserRole)
@@ -54,6 +56,17 @@ ROLE_SEARCH = ROLE_CATEGORY + 1
 ROLE_LAYER_ID = ROLE_SEARCH + 1
 ROLE_TEMPORARY_TAG = ROLE_LAYER_ID + 1
 ROLE_LOCATE_FLASH = ROLE_TEMPORARY_TAG + 1
+
+
+class LayerSpinBox(QSpinBox):
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        # Scrolling the settings panel must not edit a layer coordinate.
+        event.ignore()
+
+
+class GridReferenceComboBox(QComboBox):
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
 
 
 class UiTokens:
@@ -598,6 +611,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.root = root
         self.preferences = preferences or Preferences.default()
+        apply_product_font(QApplication.instance(), root)
         self.rules = load_categories(root / "tile_names.json")
         self.built_in_rules = list(self.rules)
         self.rule_by_name = {rule.name: rule for rule in self.rules}
@@ -721,6 +735,7 @@ class MainWindow(QMainWindow):
         self.help_action = action("TileNamer 사용법", self.show_help_dialog)
         self.shortcuts_action = action("단축키", self.show_shortcuts_dialog)
         self.about_action = action("TileNamer 정보", self.show_about_dialog)
+        self.diagnostics_action = action("진단 / 작업 기록", self.show_diagnostics_dialog)
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("파일")
@@ -758,6 +773,7 @@ class MainWindow(QMainWindow):
         help_menu = self.menuBar().addMenu("도움말")
         help_menu.setObjectName("helpMenu")
         help_menu.addActions((self.help_action, self.shortcuts_action))
+        help_menu.addAction(self.diagnostics_action)
         help_menu.addSeparator()
         help_menu.addAction(self.about_action)
 
@@ -797,14 +813,10 @@ class MainWindow(QMainWindow):
             toolbar.addWidget(separator)
             toolbar.addSpacing(3)
 
-        self.open_button = add_button("이미지 열기", self.open_action, "primaryButton")
+        self.open_button = add_button("이미지 열기", self.open_action)
         self.replace_button = add_button("리소스 교체", self.replace_action)
         add_separator()
         self.save_project_button = add_button("프로젝트 저장", self.save_project_action)
-        add_separator()
-        self.export_all_button = add_button("전체 내보내기", self.export_all_action)
-        self.export_current_button = add_button("현재 타일", self.export_current_action)
-        self.export_current_button.setToolTip("현재 선택한 타일 종류만 내보내기")
         add_separator()
         self.placement_preview_button = add_button(
             "배치 미리보기", self.placement_preview_action,
@@ -824,6 +836,9 @@ class MainWindow(QMainWindow):
         self.redo_button.setFixedSize(40, 32)
         self.redo_button.setFont(QFont("Segoe UI Symbol", 15, QFont.Weight.DemiBold))
         toolbar.addStretch(1)
+        self.export_current_button = add_button("현재 타일 내보내기", self.export_current_action)
+        self.export_current_button.setToolTip("현재 선택한 타일 종류만 내보내기")
+        self.export_all_button = add_button("전체 내보내기", self.export_all_action, "primaryButton")
         self.zoom_out_action = QAction("축소", self)
         self.zoom_out_action.triggered.connect(lambda: self._set_zoom(self.canvas.zoom / 2))
         self.zoom_out_button = add_button("−", self.zoom_out_action)
@@ -912,9 +927,13 @@ class MainWindow(QMainWindow):
         grid_label = QLabel("격자 기준")
         grid_label.setObjectName("assignmentCount")
         layer_layout.addWidget(grid_label)
-        self.grid_reference_combo = QComboBox()
+        self.grid_reference_combo = GridReferenceComboBox()
         self.grid_reference_combo.currentIndexChanged.connect(self._grid_reference_changed)
         layer_layout.addWidget(self.grid_reference_combo)
+        grid_hint = QLabel("타일을 자르는 32×32 격자의 기준점")
+        grid_hint.setObjectName("assignmentCount")
+        grid_hint.setWordWrap(True)
+        layer_layout.addWidget(grid_hint)
         grid_separator = QFrame()
         grid_separator.setFrameShape(QFrame.Shape.HLine)
         grid_separator.setObjectName("sectionSeparator")
@@ -924,7 +943,8 @@ class MainWindow(QMainWindow):
         layer_layout.addWidget(layer_list_label)
         self.layer_tree = QTreeWidget()
         self.layer_tree.setColumnCount(2)
-        self.layer_tree.setHeaderLabels(["Layer", "Grid"])
+        self.layer_tree.setHeaderLabels(["레이어", "격자"])
+        self.layer_tree.setMinimumHeight(112)
         self.layer_tree.header().setStretchLastSection(False)
         self.layer_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.layer_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
@@ -940,25 +960,26 @@ class MainWindow(QMainWindow):
         advanced_layout = QVBoxLayout(self.advanced_layer_settings)
         advanced_layout.setContentsMargins(8, 8, 8, 8)
         advanced_layout.setSpacing(6)
-        layer_grid_title = QLabel("수동 Grid fallback")
+        layer_grid_title = QLabel("레이어 격자 원점")
         layer_grid_title.setObjectName("panelSectionTitle")
         advanced_layout.addWidget(layer_grid_title)
         self.selected_grid_layer_name = QLabel("레이어를 선택하세요")
         self.selected_grid_layer_name.setObjectName("selectedLayerName")
+        self.selected_grid_layer_name.setWordWrap(True)
         self.selected_grid_layer_name.setToolTip("격자 원점을 수정할 레이어를 선택하세요.")
         advanced_layout.addWidget(self.selected_grid_layer_name)
         layer_grid_controls = QGridLayout()
         layer_grid_controls.setHorizontalSpacing(8)
         layer_grid_controls.setVerticalSpacing(5)
-        layer_grid_controls.addWidget(QLabel("Grid X"), 0, 0)
-        self.layer_grid_x = QSpinBox()
+        layer_grid_controls.addWidget(QLabel("격자 X"), 0, 0)
+        self.layer_grid_x = LayerSpinBox()
         self.layer_grid_x.setRange(-31, 31)
         self.layer_grid_x.setSuffix(" px")
         self.layer_grid_x.setToolTip("선택 Layer의 32×32 격자 X 원점입니다. Layer 픽셀은 이동하지 않습니다.")
         self.layer_grid_x.valueChanged.connect(self._layer_grid_origin_edited)
         layer_grid_controls.addWidget(self.layer_grid_x, 0, 1)
-        layer_grid_controls.addWidget(QLabel("Grid Y"), 1, 0)
-        self.layer_grid_y = QSpinBox()
+        layer_grid_controls.addWidget(QLabel("격자 Y"), 1, 0)
+        self.layer_grid_y = LayerSpinBox()
         self.layer_grid_y.setRange(-31, 31)
         self.layer_grid_y.setSuffix(" px")
         self.layer_grid_y.setToolTip("선택 Layer의 32×32 격자 Y 원점입니다. Layer 픽셀은 이동하지 않습니다.")
@@ -976,15 +997,20 @@ class MainWindow(QMainWindow):
         alignment_title = QLabel("레이어 위치 보정")
         alignment_title.setObjectName("panelSectionTitle")
         advanced_layout.addWidget(alignment_title)
+        offset_hint = QLabel("합성 픽셀 이동 · 원본 유지\n양수 X: 왼쪽 / 양수 Y: 위쪽")
+        offset_hint.setObjectName("assignmentCount")
+        offset_hint.setWordWrap(True)
+        advanced_layout.addWidget(offset_hint)
         self.selected_layer_name = QLabel("레이어를 선택하세요")
         self.selected_layer_name.setObjectName("selectedLayerName")
+        self.selected_layer_name.setWordWrap(True)
         self.selected_layer_name.setToolTip("정렬값을 수정할 레이어를 선택하세요.")
         advanced_layout.addWidget(self.selected_layer_name)
         offset_grid = QGridLayout()
         offset_grid.setHorizontalSpacing(8)
         offset_grid.setVerticalSpacing(5)
         offset_grid.addWidget(QLabel("보정 X"), 0, 0)
-        self.layer_offset_x = QSpinBox()
+        self.layer_offset_x = LayerSpinBox()
         self.layer_offset_x.setRange(-31, 31)
         self.layer_offset_x.setSuffix(" px")
         self.layer_offset_x.setToolTip("양수는 레이어를 왼쪽으로, 음수는 오른쪽으로 이동합니다.")
@@ -992,7 +1018,7 @@ class MainWindow(QMainWindow):
         self.layer_offset_x.editingFinished.connect(self._alignment_edit_finished)
         offset_grid.addWidget(self.layer_offset_x, 0, 1)
         offset_grid.addWidget(QLabel("보정 Y"), 1, 0)
-        self.layer_offset_y = QSpinBox()
+        self.layer_offset_y = LayerSpinBox()
         self.layer_offset_y.setRange(-31, 31)
         self.layer_offset_y.setSuffix(" px")
         self.layer_offset_y.setToolTip("양수는 레이어를 위쪽으로, 음수는 아래쪽으로 이동합니다.")
@@ -1010,7 +1036,13 @@ class MainWindow(QMainWindow):
         self.advanced_layer_settings.toggled.connect(self._set_advanced_layer_settings_visible)
         self._set_advanced_layer_settings_visible(False)
         layer_layout.addWidget(self.advanced_layer_settings)
-        self.left_tabs.addTab(layer_tab, "레이어")
+        layer_scroll = QScrollArea()
+        layer_scroll.setObjectName("layerSettingsScroll")
+        layer_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        layer_scroll.setWidgetResizable(True)
+        layer_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        layer_scroll.setWidget(layer_tab)
+        self.left_tabs.addTab(layer_scroll, "레이어")
         left_layout.addWidget(self.left_tabs)
         self._populate_layer_tree()
         self._populate_grid_references()
@@ -1086,14 +1118,35 @@ class MainWindow(QMainWindow):
         selection_layout.addWidget(self.selection_mode_segment)
         self.center_tool_row = QWidget()
         self.center_tool_row.setObjectName("centerToolRow")
-        self.center_tool_row.setFixedHeight(38)
         center_tools = QHBoxLayout(self.center_tool_row)
-        center_tools.setContentsMargins(UiTokens.SPACE_SM, 0, UiTokens.SPACE_SM, 0)
-        center_tools.setSpacing(0)
-        center_tools.addStretch(1)
-        center_tools.addWidget(self.selection_control)
+        center_tools.setContentsMargins(10, 5, 10, 5)
+        center_tools.setSpacing(5)
+        sheet_title = QLabel("타일시트")
+        sheet_title.setObjectName("panelSectionTitle")
+        self.sheet_name = MiddleElideLabel("열린 파일 없음")
+        self.sheet_name.setObjectName("assignmentCount")
+        sheet_header = QVBoxLayout()
+        sheet_header.setSpacing(0)
+        sheet_header.addWidget(sheet_title)
+        sheet_header.addWidget(self.sheet_name)
+        center_tools.addLayout(sheet_header, 1)
+        self.fit_canvas_button = QPushButton("맞춤")
+        self.fit_canvas_button.setToolTip("타일시트를 화면 안에 맞춤")
+        self.fit_canvas_button.clicked.connect(self._fit_canvas)
+        self.fit_canvas_button.setEnabled(False)
+        for control in (self.fit_canvas_button, self.zoom_out_button, self.zoom_label,
+                        self.zoom_in_button):
+            center_tools.addWidget(control)
+        bottom_tools = QHBoxLayout()
+        bottom_tools.setContentsMargins(8, 3, 8, 3)
+        bottom_tools.addWidget(self.selection_control)
+        self.canvas_grid_summary = QLabel("32×32 px 격자")
+        self.canvas_grid_summary.setObjectName("assignmentCount")
+        bottom_tools.addStretch(1)
+        bottom_tools.addWidget(self.canvas_grid_summary)
         center_layout.addWidget(self.center_tool_row)
         center_layout.addWidget(self.viewport_stack, 1)
+        center_layout.addLayout(bottom_tools)
         self.main_splitter.addWidget(center)
 
         right = QWidget()
@@ -1188,73 +1241,36 @@ class MainWindow(QMainWindow):
         self.main_splitter.setSizes([260, 820, 320])
         outer.addWidget(self.main_splitter, 1)
 
-        self.setStyleSheet(
-            """
-            #appRoot { background: #dfe3e7; }
-            #topToolbar { background: #f1f3f5; border-bottom: 1px solid #969fa8; }
-            #centerToolRow { background: #e9ecef; border-bottom: 1px solid #9da5ae; }
-            QPushButton {
-                min-height: 32px; padding: 0 11px; border-radius: 4px;
-                color: #2f353b; background: #f3f5f6; border: 1px solid #9da5ae;
+        self._base_stylesheet = """
+            #topToolbar, #centerToolRow { border-bottom: 1px solid; }
+            QPushButton { min-height: 30px; padding: 0 10px; border-radius: 6px; }
+            #historyButton, #zoomControlButton, #zoomLabel { padding: 0; }
+            #primaryButton, #zoomLabel, #assignmentCategory { font-weight: 600; }
+            #panelTitle, #panelSectionTitle { font-size: 15px; font-weight: 600; }
+            #headerCount { font-weight: 600; }
+            #selectedLayerName { padding: 2px 0 4px; }
+            #sectionSeparator { max-height: 1px; margin-top: 3px; }
+            QLineEdit, QComboBox, QSpinBox { min-height: 30px; border-radius: 6px; }
+            QLineEdit { padding: 3px 8px; }
+            QTreeWidget, QListWidget { border: 1px solid; outline: 0; }
+            QTreeWidget::item { min-height: 26px; padding: 1px 3px; }
+            QListWidget::item { min-height: 64px; padding: 5px 8px; }
+            #selectionModeSegment QPushButton { padding: 0 12px; }
+            QSplitter::handle { width: 2px; }
+            QScrollArea#viewportScroll, QScrollArea#viewportScroll > QWidget > QWidget,
+            #viewportStack, #viewportEmpty { background: #23272d; }
+            #viewportEmpty { color: #d0cddd; font-size: 13px; }
+            #viewportEmpty[dropActive="true"] {
+                color: #ffffff; background: #302743; border: 2px solid #9f87e4;
             }
-            QPushButton:hover { background: #e2edf7; border-color: #568fc1; }
-            QPushButton:pressed { background: #ccddea; border-color: #4c82b1; }
-            QPushButton:disabled { color: #9299a0; background: #e4e7e9; border-color: #bcc2c7; }
-            #topToolbar QPushButton#primaryButton { font-weight: 600; }
-            #topToolbar QPushButton#historyButton { padding: 0; color: #303940; background: #eef1f3; border: 1px solid #929ba4; }
-            #topToolbar QPushButton#historyButton:disabled { color: #8c949b; background: #e1e4e7; border-color: #aeb5bb; }
-            #topToolbar QPushButton#zoomControlButton, #topToolbar QPushButton#zoomLabel {
-                color: #30373d; background: #eef1f3; border: 1px solid #929ba4;
-            }
-            #toolbarSeparator { color: #929ba4; }
-            #zoomLabel { font-weight: 600; }
-            #sidePanel { background: #eef0f2; }
-            #panelTitle { color: #25292e; font-size: 15px; font-weight: 700; }
-            #headerCount { color: #697079; font-size: 15px; font-weight: 700; }
-            #assignmentCategory { color: #30343a; font-weight: 600; }
-            #assignmentCount { color: #697079; }
-            #panelSectionTitle { color: #34393f; font-weight: 700; }
-            #selectedLayerName { color: #2e6088; font-weight: 600; padding: 2px 0 4px 0; }
-            #sectionSeparator { color: #a7afb7; max-height: 1px; margin-top: 3px; }
-            QLineEdit, QComboBox, QSpinBox {
-                min-height: 32px; color: #2f353b; background: #ffffff;
-                border: 1px solid #929ba4; border-radius: 4px;
-            }
-            QLineEdit { padding: 4px 8px; }
-            QLineEdit:focus { border-color: #4d86c6; }
-            QTreeWidget, QListWidget { border: 1px solid #a5adb5; background: #f8f9fa; outline: 0; }
-            QTabWidget::pane { border: 1px solid #a5adb5; }
-            QTreeWidget::item { min-height: 27px; padding: 1px 3px; }
-            QTreeWidget::item:hover, QListWidget::item:hover { background: #e8f0fa; }
-            QTreeWidget::item:selected, QListWidget::item:selected { background: #3979b9; color: white; }
-            QListWidget::item { min-height: 66px; padding: 6px 8px; border-bottom: 1px solid #e1e4e7; }
-            QListWidget#assignmentList::item:selected {
-                background: #3274ad; color: white;
-                border-left: 4px solid #46e1f5;
-            }
-            #assignmentEmpty { color: #727981; background: #f2f3f4; }
-            QPushButton#removeButton { color: #a22d2d; }
-            #selectionControl { background: #e4e8eb; border: 1px solid #949da6; border-radius: 5px; }
-            #selectionModeSegment { border: 1px solid #949da6; border-radius: 4px; }
-            #selectionModeSegment QPushButton { border: 0; border-radius: 0; padding: 0 14px; background: #e5e9ec; color: #30363c; }
-            #selectionModeSegment QPushButton:checked { background: #287fb4; color: white; font-weight: 600; }
-            #selectionModeSegment QPushButton:hover:!checked { background: #dce8f1; }
-            #selectionModeSegment QPushButton:disabled { background: #eceeef; color: #a0a6ac; }
-            QSplitter::handle { background: #969fa8; width: 2px; }
-            QSplitter::handle:hover { background: #4d86c6; }
-            QScrollArea#viewportScroll { background: #24272b; }
-            QScrollArea#viewportScroll > QWidget > QWidget { background: #24272b; }
-            #viewportStack { background: #24272b; border: 1px solid #737b84; }
-            #viewportEmpty { color: #aeb4bb; background: #24272b; border: 0; font-size: 13px; }
-            #viewportEmpty[dropActive="true"] { color: #ffffff; background: #31587d; border: 2px solid #77b7ee; }
-            #outputSection { background: transparent; }
-            #outputPath { color: #40464d; font-weight: 600; }
-            #outputSummary { color: #6d747c; font-size: 11px; }
-            QStatusBar { background: #eef0f2; border-top: 1px solid #969fa8; }
-            QStatusBar QLabel { color: #444a51; padding: 3px 8px; }
-            """
-        )
-        self._base_stylesheet = self.styleSheet()
+            #outputPath { padding: 6px; border-radius: 5px; }
+            QStatusBar { border-top: 1px solid; }
+            QStatusBar QLabel { padding: 3px 8px; }
+            QScrollBar:vertical { width: 10px; margin: 0; }
+            QScrollBar::handle:vertical { min-height: 24px; border-radius: 4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
+        """
         self._apply_theme()
         self._sync_preference_controls()
         self.warning = QLabel("이미지를 열어 주세요.")
@@ -1271,18 +1287,19 @@ class MainWindow(QMainWindow):
         colors = colors_for(self.preferences.theme)
         hover = (
             QColor(colors.button).lighter(122)
-            if dark else QColor(colors.accent).lighter(190)
+            if dark else QColor(colors.selected)
         ).name()
         pressed = QColor(colors.button).darker(112).name()
         semantic_stylesheet = f"""
-            #appRoot, #sidePanel {{
+            #appRoot {{ background: {colors.window}; color: {colors.primary_text}; }}
+            #sidePanel, #layerSettingsScroll, #layerSettingsScroll > QWidget > QWidget {{
                 background: {colors.panel}; color: {colors.primary_text};
             }}
             #topToolbar {{
-                background: {colors.window}; border-bottom-color: {colors.border};
+                background: {colors.window}; border-bottom-color: {colors.divider};
             }}
             #centerToolRow {{
-                background: {colors.panel}; border-bottom-color: {colors.border};
+                background: {colors.panel}; border-bottom-color: {colors.divider};
             }}
             QPushButton, QComboBox, QSpinBox, QLineEdit {{
                 background: {colors.button}; color: {colors.primary_text};
@@ -1290,6 +1307,16 @@ class MainWindow(QMainWindow):
             }}
             QPushButton:hover {{ background: {hover}; border-color: {colors.accent}; }}
             QPushButton:pressed {{ background: {pressed}; }}
+            QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus {{
+                border-color: {colors.focus};
+            }}
+            QPushButton#primaryButton:enabled {{
+                background: {colors.accent}; border-color: {colors.accent};
+                color: {colors.selection_text};
+            }}
+            QPushButton#primaryButton:hover:enabled {{ background: #7b50c9; }}
+            QPushButton#primaryButton:pressed:enabled {{ background: #6039a6; }}
+            QPushButton#primaryButton:focus:enabled {{ border-color: {colors.focus}; }}
             QPushButton:disabled, QComboBox:disabled, QSpinBox:disabled,
             QLineEdit:disabled {{
                 color: {colors.disabled_text}; background: {colors.panel};
@@ -1310,7 +1337,15 @@ class MainWindow(QMainWindow):
             #headerCount, #assignmentCount, #outputSummary {{
                 color: {colors.secondary_text};
             }}
-            #selectedLayerName {{ color: {colors.accent}; }}
+            #selectedLayerName {{ color: {colors.secondary_text}; }}
+            #selectedLayerName[statusTone="warning"] {{ color: {colors.warning}; }}
+            QPushButton#removeButton:enabled {{ color: {colors.error}; }}
+            #toolbarSeparator, #sectionSeparator {{ color: {colors.divider}; }}
+            QSplitter::handle {{ background: {colors.divider}; }}
+            QSplitter::handle:hover {{ background: {colors.selection_border}; }}
+            QScrollBar:vertical {{ background: {colors.field}; }}
+            QScrollBar::handle:vertical {{ background: {colors.border}; }}
+            QScrollBar::handle:vertical:hover {{ background: {colors.disabled_text}; }}
             QTreeWidget, QListWidget {{
                 background: {colors.field}; color: {colors.primary_text};
                 border-color: {colors.border};
@@ -1319,16 +1354,21 @@ class MainWindow(QMainWindow):
                 background: {colors.button}; color: {colors.primary_text};
                 border-color: {colors.border};
             }}
-            QTabWidget::pane {{ border-color: {colors.border}; }}
+            QTabWidget::pane {{ border: 0; }}
             QTabBar::tab {{
                 background: {colors.panel}; color: {colors.secondary_text};
-                padding: 6px 8px;
+                border: 1px solid {colors.divider}; border-radius: 5px;
+                padding: 6px 10px; margin-right: 4px;
             }}
             QTabBar::tab:selected {{
-                background: {colors.button}; color: {colors.primary_text};
+                background: {colors.selected}; color: {colors.primary_text};
+                border-color: {colors.selection_border};
             }}
+            QTreeWidget::item:hover, QListWidget::item:hover {{ background: {hover}; }}
+            QListWidget::item {{ border-bottom: 1px solid {colors.divider}; }}
             QTreeWidget::item:selected, QListWidget::item:selected {{
-                background: {colors.accent}; color: {colors.selection_text};
+                background: {colors.selected}; color: {colors.primary_text};
+                border-left: 2px solid {colors.selection_border};
             }}
             #assignmentEmpty {{
                 color: {colors.secondary_text}; border-color: {colors.border};
@@ -1340,14 +1380,15 @@ class MainWindow(QMainWindow):
                 color: {colors.primary_text}; background: {colors.button};
             }}
             #selectionModeSegment QPushButton:checked {{
-                background: {colors.accent}; color: {colors.selection_text};
+                background: {colors.selected}; color: {colors.primary_text};
+                border-color: {colors.selection_border};
             }}
             #selectionModeSegment QPushButton:disabled {{
                 background: {colors.panel}; color: {colors.disabled_text};
             }}
             #outputSection {{ background: transparent; }}
-            #sectionSeparator {{ color: {colors.border}; }}
-            QStatusBar {{ background: {colors.panel}; border-top-color: {colors.border}; }}
+            #outputPath {{ background: {colors.field}; border: 1px solid {colors.divider}; }}
+            QStatusBar {{ background: {colors.panel}; border-top-color: {colors.divider}; }}
             QStatusBar QLabel {{ color: {colors.primary_text}; }}
             QStatusBar QLabel[statusTone="warning"] {{
                 color: {colors.warning}; font-weight: 600;
@@ -1609,6 +1650,44 @@ class MainWindow(QMainWindow):
         self._about_dialog = self.create_about_dialog()
         self._about_dialog.show()
 
+    def show_diagnostics_dialog(self) -> None:
+        report = diagnostic_report(self.root)
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle("TileNamer · 진단 / 작업 기록")
+        dialog.resize(560, 410)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel("리소스와 Aseprite 탐색 결과입니다. 호스트 동작은 이 화면에서 시험하지 않습니다.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        details = QTextBrowser(dialog)
+        safe_text = json.dumps(report, ensure_ascii=False, indent=2)
+        statuses = {
+            "ok": "확인됨", "partial": "일부 확인됨", "unavailable": "찾을 수 없음",
+            "invalid_or_unavailable": "유효하지 않거나 찾을 수 없음",
+            "located": "파일 확인", "located_not_run": "발견 · 실행 미확인",
+            "not_found": "찾을 수 없음", "unknown": "확인 불가",
+        }
+        rules, guides = report["rules"], report["guides"]
+        details.setPlainText("\n".join((
+            f"TileNamer {report['version']}",
+            f"타일 규칙   {statuses[rules['status']]} · {rules.get('count', 0)}개",
+            f"배치 예시   {statuses[guides['status']]} · {guides['count']}개",
+            f"제품 아이콘   {statuses[report['icon']]}",
+            f"Aseprite   {statuses[report['aseprite']]}",
+        )))
+        layout.addWidget(details, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        copy = buttons.addButton("진단 결과 복사", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(safe_text))
+        folder = log_directory()
+        open_logs = buttons.addButton("기록 폴더 열기", QDialogButtonBox.ButtonRole.ActionRole)
+        open_logs.setEnabled(folder.is_absolute() and folder.is_dir())
+        open_logs.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+        buttons.rejected.connect(dialog.close)
+        layout.addWidget(buttons)
+        dialog.show()
+
     def _set_zoom(self, zoom: float, anchor: QPoint | None = None) -> None:
         old_zoom = self.canvas.zoom
         old_zoom = old_zoom if old_zoom else 1.0
@@ -1625,6 +1704,19 @@ class MainWindow(QMainWindow):
         horizontal.setValue(horizontal.value() + delta.x())
         vertical.setValue(vertical.value() + delta.y())
         self.zoom_label.setText(f"{round(self.canvas.zoom * 100)}%")
+
+    def _fit_canvas(self) -> None:
+        if self.source_image is None:
+            return
+        viewport = self.viewport_scroll.viewport()
+        # Include the space that scrollbars will relinquish after fitting.
+        available = self.viewport_scroll.maximumViewportSize()
+        image = self.source_image
+        self._set_zoom(min((available.width() - 16) / image.width,
+                           (available.height() - 16) / image.height), viewport.rect().center())
+        for bar in (self.viewport_scroll.horizontalScrollBar(),
+                    self.viewport_scroll.verticalScrollBar()):
+            bar.setValue((bar.minimum() + bar.maximum()) // 2)
 
     def _selection_mode_changed(self, index: int) -> None:
         mode = self.selection_mode_combo.itemData(index) or "rectangle"
@@ -2051,6 +2143,7 @@ class MainWindow(QMainWindow):
         try:
             candidate = load_source_document(resolved, visibility, corrections)
         except Exception as error:
+            record_event("source_load", "failed", error=error)
             QMessageBox.critical(self, "불러오기 실패", str(error))
             return False
         if same_path:
@@ -2060,6 +2153,7 @@ class MainWindow(QMainWindow):
         else:
             mode = "new"
         if mode == "cancel":
+            record_event("source_load", "cancelled")
             return False
         same_structure = bool(self.layers) and self._layer_signature(candidate.layers) == self._layer_signature(self.layers)
         preserve_grid = same_path or (mode == "keep" and same_structure)
@@ -2072,6 +2166,7 @@ class MainWindow(QMainWindow):
                     self._active_alignment_corrections(),
                 )
             except Exception as error:
+                record_event("source_load", "failed", error=error)
                 QMessageBox.critical(self, "불러오기 실패", str(error))
                 return False
         if mode == "keep":
@@ -2107,6 +2202,7 @@ class MainWindow(QMainWindow):
                 if keep_assignments else None,
             )
         except Exception as error:
+            record_event("source_load", "failed", error=error)
             QMessageBox.critical(self, "불러오기 실패", str(error))
             return False
         if keep_assignments and self._incompatible_assignments(candidate.image):
@@ -2126,6 +2222,7 @@ class MainWindow(QMainWindow):
             return
         for child in self.advanced_layer_settings.findChildren(QWidget):
             child.setVisible(visible)
+        self.layer_tree.setMaximumHeight(140 if visible else 16777215)
 
     @staticmethod
     def _normalized_grid_origin(x: int, y: int) -> tuple[int, int]:
@@ -2200,6 +2297,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_grid_reference(self.grid_reference)
         self.canvas.set_category(self.current_category(), True)
         self.viewport_stack.setCurrentWidget(self.viewport_scroll)
+        record_event("source_load", "ok", count=len(self.layers))
         self._populate_layer_tree()
         self._populate_grid_references()
         if clear_history:
@@ -2216,6 +2314,11 @@ class MainWindow(QMainWindow):
             return
         image = self.source_image
         source_name = self.source_path.name if self.source_path else ""
+        self.sheet_name.setFullText(source_name)
+        self.fit_canvas_button.setEnabled(True)
+        self.canvas_grid_summary.setText(
+            f"32×32 px · {image.width // 32}×{image.height // 32} 셀"
+        )
         grid_status = f"Grid 32×32 @ ({self.grid_reference.origin_x:+d}, {self.grid_reference.origin_y:+d})"
         remainder = (image.width % 32, image.height % 32)
         if remainder != (0, 0):
@@ -2481,6 +2584,7 @@ class MainWindow(QMainWindow):
             candidate = load_source_document(self.source_path, visibility, corrections)
             candidate_qimage = ImageQt(candidate.image).copy()
         except Exception as error:
+            record_event("layer_render", "failed", error=error)
             if show_error:
                 QMessageBox.critical(self, "레이어 렌더 실패", str(error))
             return False
@@ -2761,19 +2865,25 @@ class MainWindow(QMainWindow):
         if layer is None:
             self.selected_grid_layer_name.setText("레이어를 선택하세요")
             self.selected_grid_layer_name.setToolTip("격자 원점을 수정할 레이어를 선택하세요.")
+            self.selected_grid_layer_name.setProperty("statusTone", "normal")
             self.selected_layer_name.setText("레이어를 선택하세요")
             self.selected_layer_name.setToolTip("정렬값을 수정할 레이어를 선택하세요.")
         else:
             manual = identity in self.layer_grid_manual_overrides
-            detection = "수동 override" if manual else (
-                f"자동 감지 High · {layer.grid_detection_method}"
+            detection = "수동 격자 원점 적용 중" if manual else (
+                f"자동 감지 완료 · {layer.grid_detection_method}"
                 if layer.grid_confidence == "high"
-                else "Grid 자동 감지 불확실 · 수동 fallback 사용 가능"
+                else "자동 감지 불확실\n수동 격자 원점 지정 가능"
             )
             self.selected_grid_layer_name.setText(f"{layer.name}\n{detection}")
+            self.selected_grid_layer_name.setProperty(
+                "statusTone", "warning" if not manual and layer.grid_confidence != "high" else "normal",
+            )
             self.selected_grid_layer_name.setToolTip(current.toolTip(0))
             self.selected_layer_name.setText(layer.name)
             self.selected_layer_name.setToolTip(current.toolTip(0))
+        self.selected_grid_layer_name.style().unpolish(self.selected_grid_layer_name)
+        self.selected_grid_layer_name.style().polish(self.selected_grid_layer_name)
         grid_origin = self.layer_grid_origins.get(identity, (0, 0))
         self.layer_grid_x.setValue(grid_origin[0])
         self.layer_grid_y.setValue(grid_origin[1])
@@ -2967,7 +3077,7 @@ class MainWindow(QMainWindow):
         effective = self.effective_output_path()
         if effective is None:
             self.output_path_label.setFullText("출력 위치가 지정되지 않았습니다.")
-            summary = f"{count} PNG"
+            summary = f"{count} PNG 예정"
             enabled = False
             button_text = "출력 위치 선택"
         else:
@@ -2980,7 +3090,7 @@ class MainWindow(QMainWindow):
                     ))
                 except (OSError, ValueError):
                     collisions = 0
-            summary = f"{count} PNG"
+            summary = f"{count} PNG 예정"
             if collisions:
                 summary += f" · 기존 {collisions}개"
             enabled = True
@@ -3125,6 +3235,7 @@ class MainWindow(QMainWindow):
         try:
             plan = build_export_plan(output, self.model, self.rules, category)
             if not plan:
+                record_event("export", "no_change", count=0)
                 QMessageBox.information(self, "내보내기", "등록된 에셋이 없습니다.")
                 return
             approved = snapshot_export_collisions(plan)
@@ -3140,6 +3251,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.StandardButton.No,
                 )
                 if answer != QMessageBox.StandardButton.Yes:
+                    record_event("export", "cancelled", count=0)
                     self.statusBar().showMessage("내보내기를 취소했습니다. 저장 0개.", 4000)
                     return
             written = export_tiles(
@@ -3147,6 +3259,11 @@ class MainWindow(QMainWindow):
                 approved_overwrites=approved,
             )
         except ExportWriteError as error:
+            outcome = "cleanup_required" if error.written else (
+                "recovery_required" if error.unresolved else "rolled_back"
+            )
+            record_event("export", outcome,
+                         count=None if error.unresolved else len(error.written), error=error)
             self._update_output_bar()
             if error.written:
                 summary = f"PNG {len(error.written)}개 저장 완료 · 임시 파일 정리 필요"
@@ -3165,8 +3282,10 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.critical(self, title, message)
         except Exception as error:
+            record_event("export", "rejected", count=0, error=error)
             QMessageBox.critical(self, "내보내기 실패", f"저장 0개\n\n{error}")
         else:
+            record_event("export", "ok", count=len(written))
             self._update_output_bar()
             QMessageBox.information(
                 self, "내보내기 완료",

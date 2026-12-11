@@ -259,7 +259,7 @@ def test_output_actions_are_shared_and_selection_is_segmented(tmp_path: Path) ->
     qt.processEvents()
 
 
-def test_selection_control_is_outside_viewport_and_upper_right(tmp_path: Path) -> None:
+def test_selection_control_is_outside_viewport_and_below_canvas(tmp_path: Path) -> None:
     qt = app()
     window = MainWindow(ROOT, preferences(tmp_path / "prefs.ini"))
     window.resize(1100, 680)
@@ -272,13 +272,9 @@ def test_selection_control_is_outside_viewport_and_upper_right(tmp_path: Path) -
     viewport_rect = window.viewport_stack.rect().translated(
         window.viewport_stack.mapToGlobal(QPoint(0, 0))
     )
-    tool_row_rect = window.center_tool_row.rect().translated(
-        window.center_tool_row.mapToGlobal(QPoint(0, 0))
-    )
     assert not selection_rect.intersects(viewport_rect)
-    assert selection_rect.bottom() < viewport_rect.top()
-    assert 0 <= tool_row_rect.right() - selection_rect.right() <= UiTokens.SPACE_MD
-    assert window.selection_control.parentWidget() is window.center_tool_row
+    assert selection_rect.top() > viewport_rect.bottom()
+    assert 0 <= selection_rect.left() - viewport_rect.left() <= UiTokens.SPACE_MD
     window.close()
     qt.processEvents()
 
@@ -326,10 +322,9 @@ def test_light_theme_uses_clear_one_pixel_boundaries(tmp_path: Path) -> None:
     window.show()
     qt.processEvents()
     stylesheet = window.styleSheet()
-    assert "border: 1px solid #9da5ae" in stylesheet
-    assert "border: 1px solid #929ba4" in stylesheet
-    assert "QSplitter::handle { background: #969fa8; width: 2px; }" in stylesheet
-    assert "#centerToolRow { background: #e9ecef; border-bottom: 1px solid #9da5ae; }" in stylesheet
+    assert "border: 1px solid #9691a8" in stylesheet
+    assert "QSplitter::handle { width: 2px; }" in stylesheet
+    assert "border-bottom-color: #d0cddd" in stylesheet
     assert window.category_search.style().pixelMetric(
         QStyle.PixelMetric.PM_DefaultFrameWidth
     ) >= 1

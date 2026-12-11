@@ -345,12 +345,13 @@ def test_footer_separates_solid_fallback_from_missing_in_both_themes(
     result = window.canvas.result
     assert result is not None and result.fallback_cell_count > 0
     assert window.summary_label.text() == (
-        f"준비 {len(result.ready_roles)} / {len(result.required_roles)} · "
-        f"대체 {result.fallback_cell_count} · 누락 {result.missing_cell_count}"
+        f"준비된 역할 {len(result.ready_roles)} / {len(result.required_roles)} · "
+        f"대체 셀 {result.fallback_cell_count} · 누락 셀 {result.missing_cell_count}"
     )
     assert window.summary_label.isVisible()
-    assert window.missing_label.isVisible()
+    assert not window.details_scroll.isVisible()
     assert "Solid_LeftBridge" not in window.missing_label.text()
+    assert "Solid_LeftBridge → Solid_Left" in window.fallback_label.text()
     assert window.summary_label.palette().color(window.summary_label.foregroundRole()).isValid()
     window.close()
 

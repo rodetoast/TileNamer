@@ -29,6 +29,32 @@ def test_main_window_load_and_assign(tmp_path: Path) -> None:
     app.processEvents()
 
 
+def test_canvas_fit_changes_only_the_view(tmp_path: Path) -> None:
+    app = QApplication.instance() or QApplication([])
+    source = tmp_path / "sheet.png"
+    Image.new("RGBA", (1024, 640), (10, 20, 30, 80)).save(source)
+    window = MainWindow(ROOT)
+    window.resize(window.minimumSize())
+    window.show()
+    assert not window.fit_canvas_button.isEnabled()
+    assert window._load_source(source)
+    window.toggle_tile(0, 0)
+    state = window.model.as_json()
+    grid = window.grid_reference
+    history = window.undo_stack.count()
+    app.processEvents()
+    window.fit_canvas_button.click()
+    app.processEvents()
+    assert window.canvas.width() <= window.viewport_scroll.viewport().width()
+    assert window.canvas.height() <= window.viewport_scroll.viewport().height()
+    assert window.model.as_json() == state and window.grid_reference == grid
+    assert window.undo_stack.count() == history
+    window.zoom_label.click()
+    assert window.canvas.zoom == 1.0
+    window.close()
+    app.processEvents()
+
+
 def test_tree_search_top_sequence_assignment_and_counts(tmp_path: Path) -> None:
     app = QApplication.instance() or QApplication([])
     source = tmp_path / "sheet.png"

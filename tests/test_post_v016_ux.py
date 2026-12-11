@@ -96,7 +96,7 @@ def test_empty_actual_four_layer_states_are_independent(tmp_path: Path) -> None:
     assert result is not None
     assert not result.ready_roles
     assert all(cell.assignment_identity is None for cell in result.cells)
-    assert preview.summary_label.text().startswith("준비 0 /")
+    assert preview.summary_label.text().startswith("준비된 역할 0 /")
 
     preview.guide_toggle.setChecked(False)
     preview.diagnostic_toggle.setChecked(False)
@@ -199,7 +199,15 @@ def test_preview_theme_matrix_keeps_controls_and_footer_readable(tmp_path: Path)
                 app().processEvents()
                 assert not preview.canvas.grab().isNull()
                 assert preview.summary_label.isVisible()
-                assert preview.missing_label.isVisible()
+                assert not preview.details_scroll.isVisible()
+        summary = preview.summary_label.text()
+        preview.details_toggle.click()
+        app().processEvents()
+        assert preview.missing_label.isVisible()
+        assert preview.details_scroll.height() <= 140
+        assert preview.details_scroll.verticalScrollBar().maximum() > 0
+        assert preview.summary_label.text() == summary
+        preview.details_toggle.click()
         assert _contrast(colors.primary_text, colors.panel) >= 4.5
         assert _contrast(colors.error, colors.panel) >= 4.5
         disabled = preview.guide_opacity_label.palette().color(

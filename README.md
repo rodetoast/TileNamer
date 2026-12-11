@@ -30,7 +30,7 @@
 - 등록된 타일 목록은 현재 composite에서 매번 생성한 nearest-neighbor thumbnail을 표시합니다.
 - Light/Dark 테마와 투명 영역 checkerboard를 전역 설정으로 기억하며, Source 픽셀과 Export 결과는 변경하지 않습니다.
 - 프로젝트별 임시 태그를 추가·이름 변경·삭제하여 별도의 Export prefix로 사용할 수 있습니다.
-- `보기 > 배치 미리보기`에서 현재 Assignment를 실제 이웃 규칙에 적용한 결과를 별도 창으로 확인할 수 있습니다. 창을 열어 둔 채 MainWindow에서 계속 편집하면 결과가 자동 갱신됩니다.
+- 상단 `배치 미리보기`에서 현재 등록 타일을 실제 이웃 규칙에 적용한 결과를 별도 창으로 확인할 수 있습니다. 표시용 예시와 진단은 독립적으로 제어하며, 역할·셀 집계 및 접을 수 있는 역할별 상세를 제공합니다.
 - `리소스 교체`는 Assignment와 임시 태그를 유지한 채 호환되는 Source만 안전하게 교체합니다.
 - Aseprite 자동 새로고침은 저장 이벤트를 debounce하여 반영하며 설정에서 끌 수 있습니다.
 - 신뢰 가능한 문서/Tilemap grid metadata가 있으면 미리보기 확인 후 레이어 정렬값을 자동 적용할 수 있습니다.
@@ -50,6 +50,8 @@ python main.py
 일반 설치 경로에서 `Aseprite.exe`를 자동 탐색합니다.
 
 GUI를 열지 않고 설치 상태만 확인하려면 `run_app.bat --check`를 실행합니다.
+
+`run_app.bat --version`은 소스 버전, `run_app.bat --diagnostics`는 리소스 검사와 Aseprite 탐색 결과를 JSON으로 표시합니다. 호스트는 실행하지 않으며 필수 리소스 검사 실패는 종료 코드 1입니다. `도움말 > 진단 / 작업 기록`에서 결과를 복사하거나 로컬 기록 폴더를 열 수 있습니다. 일반 Windows GUI 시작 시 사용자 데이터의 `SOUTHPAW GAMES/TileNamer/diagnostics` 아래에 용량 제한이 있는 작업 기록이 저장됩니다.
 
 향후 Windows EXE를 만들 때는 루트의 다중 해상도 `icon.ico`를 정식 아이콘으로 사용해
 `PyInstaller --icon=icon.ico ...` 또는 spec 파일의 `icon='icon.ico'`를 지정해야 합니다.

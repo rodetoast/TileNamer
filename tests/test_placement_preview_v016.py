@@ -364,9 +364,9 @@ def test_preview_is_modeless_single_reusable_empty_themed_and_owned(tmp_path: Pa
     qt.processEvents()
     assert window.placement_preview_window is preview
     window._set_theme("dark")
-    assert "#25282c" in preview.styleSheet()
+    assert "#151822" in preview.styleSheet()
     window._set_theme("light")
-    assert "#eef0f2" in preview.styleSheet()
+    assert "#f4f3f8" in preview.styleSheet()
 
     preview.close()
     qt.processEvents()
@@ -729,7 +729,8 @@ def test_wall_diagonal_fallback_hover_and_click_navigate_missing_role(
     assert preview is not None
     preview.family_combo.setCurrentText("Wall")
     wait_for_preview()
-    assert preview.summary_label.text() == "준비 13 / 15 · 대체 2 · 누락 2"
+    assert preview.summary_label.text() == "준비된 역할 13 / 15 · 대체 셀 2 · 누락 셀 2"
+    assert "Wall_InnerSlash" in preview.fallback_warning_label.text()
     fallback = next(cell for cell in preview.canvas.result.cells
                     if cell.fallback_for == "Wall_InnerBackslash")
     move_mouse(preview.canvas, preview.canvas.logical_cell_center(fallback.occupied_cells[0]))
@@ -998,7 +999,7 @@ def test_top_sequence_family_widget_missing_and_exact_candidate_navigation(
     window.refresh_assignments()
     preview.family_combo.setCurrentText("Top Sequence 00")
     wait_for_preview()
-    assert preview.summary_label.text() == "준비 1 / 3 · 대체 0 · 누락 2"
+    assert preview.summary_label.text() == "준비된 역할 1 / 3 · 대체 셀 0 · 누락 셀 2"
     start_00 = next(cell for cell in preview.canvas.result.cells if cell.role == "Start")
     start_pixmap = preview.canvas.pixmaps[start_00.assignment_identity]
     assert (start_pixmap.width(), start_pixmap.height()) == (32, 96)

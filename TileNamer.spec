@@ -13,6 +13,7 @@ a = Analysis(
         (str(PROJECT_ROOT / "tile_names.json"), "."),
         (str(PROJECT_ROOT / "icon.ico"), "."),
         (str(PROJECT_ROOT / "icon.png"), "."),
+        (str(PROJECT_ROOT / "fonts"), "fonts"),
         (str(PROJECT_ROOT / "src" / "tilenamer" / "assets" / "guides"), "guides"),
     ],
     hiddenimports=[],

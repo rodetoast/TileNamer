@@ -59,7 +59,7 @@ def test_theme_alpha_preferences_are_global_and_isolated(tmp_path: Path) -> None
     assert restored.alpha_background == "light"
     assert restored.custom_alpha_color == "#123456"
     assert restored.auto_reload_aseprite is False
-    assert "#25282c" in window.styleSheet()
+    assert "#151822" in window.styleSheet()
     window.close()
     qt.processEvents()
 

@@ -12,7 +12,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
-    QSlider, QStyle, QVBoxLayout, QWidget,
+    QScrollArea, QSlider, QStyle, QVBoxLayout, QWidget,
 )
 
 from .exporter import extract_assignment_image
@@ -37,6 +37,9 @@ class PlacementPreviewSource:
 
 class ContentAwareComboBox(QComboBox):
     """Keep the control compact while sizing its popup from rendered text."""
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        event.ignore()
 
     def _popup_widths(self) -> tuple[int, int]:
         view = self.view()
@@ -583,6 +586,14 @@ class PlacementPreviewWindow(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(12, 12, 12, 12)
         outer.setSpacing(8)
+        header = QHBoxLayout()
+        title = QLabel("배치 미리보기", objectName="placementTitle")
+        header.addWidget(title)
+        header.addStretch(1)
+        back = QPushButton("작업 공간으로")
+        back.clicked.connect(self.close)
+        header.addWidget(back)
+        outer.addLayout(header)
         controls = QFrame(objectName="placementControls")
         control_rows = QVBoxLayout(controls)
         control_rows.setContentsMargins(8, 6, 8, 6)
@@ -621,7 +632,7 @@ class PlacementPreviewWindow(QWidget):
         self.guide_toggle.setChecked(self.preferences.placement_guide_enabled)
         overlay_row.addWidget(self.guide_toggle)
         self.guide_opacity_label = QLabel(
-            "투명도", objectName="placementGuideOpacityLabel",
+            "예시 투명도", objectName="placementGuideOpacityLabel",
         )
         overlay_row.addWidget(self.guide_opacity_label)
         self.guide_opacity_slider = QSlider(
@@ -645,7 +656,7 @@ class PlacementPreviewWindow(QWidget):
         )
         overlay_row.addWidget(self.diagnostic_toggle)
         self.diagnostic_opacity_label = QLabel(
-            "투명도", objectName="placementDiagnosticOpacityLabel",
+            "진단 투명도", objectName="placementDiagnosticOpacityLabel",
         )
         overlay_row.addWidget(self.diagnostic_opacity_label)
         self.diagnostic_opacity_slider = QSlider(
@@ -673,12 +684,38 @@ class PlacementPreviewWindow(QWidget):
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.summary_label = QLabel(
-            "준비 0 / 0 · 대체 0 · 누락 0", objectName="placementSummary",
+            "", objectName="placementSummary",
         )
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setToolTip("예시·진단의 표시 설정은 집계에 영향을 주지 않습니다.")
+        self.details_toggle = QPushButton("배치 상세")
+        self.details_toggle.setCheckable(True)
+        self.details_toggle.setEnabled(False)
+        self.details_toggle.setAccessibleName("배치 상세 펼치기 또는 접기")
+        detail_header = QHBoxLayout()
+        detail_header.addWidget(self.summary_label, 1)
+        detail_header.addWidget(self.details_toggle)
+        outer.addLayout(detail_header)
+        self.details_scroll = QScrollArea(objectName="placementDetails")
+        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll.setMaximumHeight(140)
+        self.details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        detail_body = QWidget()
+        detail_layout = QVBoxLayout(detail_body)
         self.missing_label = QLabel("", objectName="placementMissing")
-        self.missing_label.setWordWrap(True)
-        outer.addWidget(self.summary_label)
-        outer.addWidget(self.missing_label)
+        self.no_fit_label = QLabel("", objectName="placementNoFit")
+        self.fallback_label = QLabel("", objectName="placementFallback")
+        self.fallback_warning_label = QLabel("", objectName="placementFallbackWarning")
+        self.optional_label = QLabel("", objectName="placementOptional")
+        for label in (self.missing_label, self.no_fit_label, self.fallback_label,
+                      self.fallback_warning_label, self.optional_label):
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            detail_layout.addWidget(label)
+        self.details_scroll.setWidget(detail_body)
+        self.details_scroll.hide()
+        self.details_toggle.toggled.connect(self.details_scroll.setVisible)
+        outer.addWidget(self.details_scroll)
         self.family_combo.currentIndexChanged.connect(self._family_changed)
         self.pattern_combo.currentIndexChanged.connect(self._pattern_changed)
         self.guide_toggle.toggled.connect(self._guide_toggled)
@@ -701,7 +738,7 @@ class PlacementPreviewWindow(QWidget):
         self._family_changed()
 
     def _guide_toggled(self, enabled: bool) -> None:
-        self.guide_toggle.setText("예시 ON" if enabled else "예시 OFF")
+        self.guide_toggle.setText("예시 켬" if enabled else "예시 끔")
         self.guide_opacity_label.setEnabled(enabled)
         self.guide_opacity_slider.setEnabled(enabled)
         self.guide_opacity_value.setEnabled(enabled)
@@ -714,7 +751,7 @@ class PlacementPreviewWindow(QWidget):
         self.canvas.set_guide_opacity(value)
 
     def _diagnostic_toggled(self, enabled: bool) -> None:
-        self.diagnostic_toggle.setText("진단 ON" if enabled else "진단 OFF")
+        self.diagnostic_toggle.setText("진단 켬" if enabled else "진단 끔")
         self.diagnostic_opacity_label.setEnabled(enabled)
         self.diagnostic_opacity_slider.setEnabled(enabled)
         self.diagnostic_opacity_value.setEnabled(enabled)
@@ -826,8 +863,6 @@ class PlacementPreviewWindow(QWidget):
         guide_placements: tuple[GuidePlacement, ...] = ()
         if source.image is None:
             result = None
-            self.summary_label.setText("준비 0 / 0 · 대체 0 · 누락 0")
-            self.missing_label.clear()
             self.empty_label.show()
         else:
             family = str(self.family_combo.currentData() or "Solid")
@@ -836,18 +871,8 @@ class PlacementPreviewWindow(QWidget):
             guide_placements = build_guide_placements(
                 family, pattern, self.guide_registry,
             )
-            self.summary_label.setText(
-                f"준비 {len(result.ready_roles)} / {len(result.required_roles)} · "
-                f"대체 {result.fallback_cell_count} · 누락 {result.missing_cell_count}")
-            diagnostics = [
-                f"{category} ×{count}" for category, count in result.missing_counts
-            ]
-            diagnostics.extend(
-                f"{category} ×{count} — 이 위치에 맞는 크기의 후보가 없습니다"
-                for category, count in result.no_fit_counts
-            )
-            self.missing_label.setText("\n".join(diagnostics))
             self.empty_label.hide()
+        self._update_details(result)
         self.canvas.set_preview(result, source)
         self.canvas.set_guides(
             guide_placements, self.guide_toggle.isChecked(),
@@ -858,6 +883,44 @@ class PlacementPreviewWindow(QWidget):
             else "사용 가능한 예시 이미지가 없습니다"
         )
         self.refresh_count += 1
+
+    def _update_details(self, result: PlacementResult | None) -> None:
+        ready = len(result.ready_roles) if result else 0
+        required = len(result.required_roles) if result else 0
+        missing = result.missing_counts if result else ()
+        no_fit = result.no_fit_counts if result else ()
+        optional = result.optional_absent_counts if result else ()
+        warning_roles = {
+            (cell.required_role, cell.rendered_source_role)
+            for cell in result.cells if cell.fallback_severity == WARNING_FALLBACK
+        } if result else set()
+        regular, warnings = [], []
+        for role, source, count in (result.fallback_counts if result else ()):
+            group = warnings if (role, source) in warning_roles else regular
+            group.append(f"{role} → {source} · {count}셀")
+        no_fit_count = sum(count for _, count in no_fit)
+        summary = (f"준비된 역할 {ready} / {required} · "
+                   f"대체 셀 {result.fallback_cell_count if result else 0} · "
+                   f"누락 셀 {result.missing_cell_count if result else 0}")
+        if no_fit_count:
+            summary += f" · 크기 불일치 {no_fit_count}셀"
+        self.summary_label.setText(summary)
+        sections = (
+            (self.missing_label, "누락", [f"{role} · {n}셀" for role, n in missing]),
+            (self.no_fit_label, "크기 불일치", [f"{role} · {n}셀" for role, n in no_fit]),
+            (self.fallback_label, "대체", regular),
+            (self.fallback_warning_label, "대체 경고", warnings),
+            (self.optional_label, "선택 역할 미등록", [f"{role} · {n}셀" for role, n in optional]),
+        )
+        rows = 0
+        for label, caption, lines in sections:
+            label.setText("\n".join([caption, *lines]) if lines else "")
+            label.setVisible(bool(lines))
+            rows += len(lines)
+        self.details_toggle.setText(f"배치 상세 · {rows}건" if rows else "배치 상세")
+        self.details_toggle.setEnabled(bool(rows))
+        if not rows:
+            self.details_toggle.setChecked(False)
 
     def update_alpha(self, colors) -> None:
         source = self.source_provider()
@@ -878,14 +941,19 @@ class PlacementPreviewWindow(QWidget):
             QComboBox, QPushButton {{
                 min-height: 30px; background: {colors.button};
                 color: {colors.primary_text}; border: 1px solid {colors.border};
+                border-radius: 6px; padding: 0 6px;
             }}
+            QPushButton:focus, QComboBox:focus {{ border-color: {colors.focus}; }}
+            QPushButton:hover:enabled {{ border-color: {colors.selection_border}; }}
             QPushButton:disabled {{ color: {colors.disabled_text}; }}
             #placementControls QLabel, #placementControls QCheckBox {{
                 color: {colors.primary_text}; background: transparent;
             }}
             #placementControls QLabel:disabled {{ color: {colors.disabled_text}; }}
             #placementGuideToggle:checked,
-            #placementDiagnosticToggle:checked {{ border: 2px solid {colors.accent}; }}
+            #placementDiagnosticToggle:checked {{
+                border-color: {colors.selection_border}; background: {colors.selected};
+            }}
             QSlider::groove:horizontal {{
                 height: 4px; background: {colors.border};
             }}
@@ -899,16 +967,27 @@ class PlacementPreviewWindow(QWidget):
             #placementCanvas {{ border: 1px solid {colors.border}; }}
             #placementEmpty {{ color: {colors.secondary_text}; background: transparent; }}
             #placementSummary {{ color: {colors.primary_text}; font-weight: 600; }}
+            #placementTitle {{ color: {colors.primary_text}; font-size: 16px; font-weight: 600; }}
+            #placementDetails {{ border: 1px solid {colors.divider}; }}
+            #placementDetails QWidget {{ background: {colors.field}; }}
+            #placementDetails QScrollBar:vertical {{ width: 10px; background: {colors.field}; }}
+            #placementDetails QScrollBar::handle:vertical {{
+                background: {colors.border}; min-height: 24px; border-radius: 4px;
+            }}
+            #placementDetails QScrollBar::add-line:vertical,
+            #placementDetails QScrollBar::sub-line:vertical {{ height: 0; }}
             #placementMissing {{ color: {colors.error}; }}
+            #placementNoFit, #placementFallbackWarning {{ color: {colors.warning}; }}
+            #placementOptional, #placementFallback {{ color: {colors.secondary_text}; }}
         """)
         self._apply_combo_popup_theme(dark)
         self.canvas.set_theme(dark)
 
     def _apply_combo_popup_theme(self, dark: bool) -> None:
         colors = colors_for("dark" if dark else "light")
-        foreground, background = QColor(colors.primary_text), QColor(colors.field)
-        selected_foreground = QColor(colors.selection_text)
-        selected_background = QColor(colors.accent)
+        foreground, background = QColor(colors.primary_text), QColor(colors.panel)
+        selected_foreground = QColor(colors.primary_text)
+        selected_background = QColor(colors.selected)
         hover_background = (
             QColor(colors.button).lighter(125)
             if dark else QColor(colors.accent).lighter(185)

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtGui import QColor, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 
@@ -24,24 +25,33 @@ class ThemeColors:
     diagnostic_missing: str
     diagnostic_nofit: str
     diagnostic_warning: str
+    divider: str
+    selected: str
+    selection_border: str
+    focus: str
+    success: str
 
 
 THEME_COLORS = {
     "light": ThemeColors(
-        window="#f1f3f5", panel="#eef0f2", field="#ffffff",
-        primary_text="#2f353b", secondary_text="#626a72", disabled_text="#7d858d",
-        border="#929ba4", button="#f3f5f6", accent="#3979b9",
-        selection_text="#ffffff", warning="#8a4b08", error="#a22d2d",
-        fallback="#8a4b08", diagnostic_missing="#a22d2d",
-        diagnostic_nofit="#8a4b08", diagnostic_warning="#a22d2d",
+        window="#f4f3f8", panel="#ffffff", field="#eeedf3",
+        primary_text="#252238", secondary_text="#565268", disabled_text="#736e84",
+        border="#9691a8", button="#ffffff", accent="#7146bd",
+        selection_text="#ffffff", warning="#825014", error="#a12d3d",
+        fallback="#825014", diagnostic_missing="#a12d3d",
+        diagnostic_nofit="#825014", diagnostic_warning="#a12d3d",
+        divider="#d0cddd", selected="#e9e1f7", selection_border="#8565c1",
+        focus="#7146bd", success="#24684f",
     ),
     "dark": ThemeColors(
-        window="#25282c", panel="#2b2f34", field="#30343a",
-        primary_text="#e2e5e8", secondary_text="#b0b7be", disabled_text="#929aa2",
-        border="#555c64", button="#343940", accent="#3979b9",
-        selection_text="#ffffff", warning="#f2b66d", error="#f09a9a",
-        fallback="#f2b66d", diagnostic_missing="#f09a9a",
-        diagnostic_nofit="#f2b66d", diagnostic_warning="#f09a9a",
+        window="#151822", panel="#202432", field="#191c2a",
+        primary_text="#f5f3ff", secondary_text="#b7b9cb", disabled_text="#9296ac",
+        border="#50566e", button="#202432", accent="#7146bd",
+        selection_text="#ffffff", warning="#ffd29b", error="#f09a9a",
+        fallback="#ffd29b", diagnostic_missing="#f09a9a",
+        diagnostic_nofit="#ffd29b", diagnostic_warning="#f09a9a",
+        divider="#393e51", selected="#302743", selection_border="#9f87e4",
+        focus="#c5b6ff", success="#8ed4b4",
     ),
 }
 
@@ -63,10 +73,10 @@ def application_palette(theme: str) -> QPalette:
         QPalette.ColorRole.ButtonText: colors.primary_text,
         QPalette.ColorRole.ToolTipBase: colors.field,
         QPalette.ColorRole.ToolTipText: colors.primary_text,
-        QPalette.ColorRole.Highlight: colors.accent,
-        QPalette.ColorRole.HighlightedText: colors.selection_text,
+        QPalette.ColorRole.Highlight: colors.selected,
+        QPalette.ColorRole.HighlightedText: colors.primary_text,
         QPalette.ColorRole.PlaceholderText: colors.secondary_text,
-        QPalette.ColorRole.Link: colors.accent,
+        QPalette.ColorRole.Link: colors.focus,
     }
     for role, value in roles.items():
         palette.setColor(role, QColor(value))
@@ -130,3 +140,21 @@ def apply_application_theme(application: QApplication | None, theme: str) -> Non
     application.setPalette(application_palette(normalized))
     application.setStyleSheet(auxiliary_stylesheet(normalized))
     application.setProperty("tilenamerTheme", normalized)
+
+
+def apply_product_font(application: QApplication, root: Path) -> None:
+    if application.property("tilenamerFontSet"):
+        return
+    font_id = QFontDatabase.addApplicationFont(str(root / "fonts" / "PretendardVariable.ttf"))
+    shipped = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+    available = set(QFontDatabase.families())
+    families = [
+        name for name in (*shipped, "Segoe UI Variable", "Segoe UI", "Malgun Gothic")
+        if name in available
+    ]
+    font = application.font()
+    if families:
+        font.setFamilies(families)
+    font.setPixelSize(13)
+    application.setFont(font)
+    application.setProperty("tilenamerFontSet", True)

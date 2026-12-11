@@ -33,6 +33,7 @@ def test_packaging_contains_all_bundled_runtime_resources() -> None:
         ((ROOT / "tile_names.json").resolve(), "."),
         ((ROOT / "icon.ico").resolve(), "."),
         ((ROOT / "icon.png").resolve(), "."),
+        ((ROOT / "fonts").resolve(), "fonts"),
         (guide_root.resolve(), "guides"),
     }
 

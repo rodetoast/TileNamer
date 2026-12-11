@@ -87,7 +87,7 @@ def test_layer_panel_readability_alignment_section_and_history_buttons(tmp_path:
     assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
     assert header.sectionResizeMode(1) == QHeaderView.ResizeMode.Fixed
     assert header.sectionSize(1) == 82
-    assert window.layer_tree.headerItem().text(1) == "Grid"
+    assert window.layer_tree.headerItem().text(1) == "격자"
     assert window.layer_tree.columnCount() == 2
     assert not window.advanced_layer_settings.isChecked()
     assert not window.layer_offset_x.isEnabled()

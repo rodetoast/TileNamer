@@ -66,7 +66,7 @@ def test_editor_menus_and_help_content(tmp_path: Path) -> None:
     ]
     assert menu_texts(window, "editMenu") == ["실행 취소", "다시 실행"]
     assert "Aseprite 자동 새로고침" in menu_texts(window, "viewMenu")
-    assert menu_texts(window, "helpMenu") == ["TileNamer 사용법", "단축키", "TileNamer 정보"]
+    assert menu_texts(window, "helpMenu") == ["TileNamer 사용법", "단축키", "진단 / 작업 기록", "TileNamer 정보"]
 
     help_dialog = window.create_help_dialog()
     help_text = help_dialog.findChild(QTextBrowser, "helpBrowser").toPlainText()
@@ -117,7 +117,7 @@ def test_compact_toolbar_is_responsive_and_settings_live_in_view_menu(tmp_path: 
     window.show()
     qt.processEvents()
     button_texts = [button.text() for button in window.toolbar_primary_buttons]
-    assert button_texts[:5] == ["이미지 열기", "리소스 교체", "프로젝트 저장", "전체 내보내기", "현재 타일"]
+    assert button_texts[:5] == ["이미지 열기", "리소스 교체", "프로젝트 저장", "전체 내보내기", "현재 타일 내보내기"]
     assert "프로젝트 불러오기" not in button_texts
     assert "다른 폴더로 내보내기" not in button_texts
     assert not hasattr(window, "alpha_background_combo")
@@ -126,7 +126,8 @@ def test_compact_toolbar_is_responsive_and_settings_live_in_view_menu(tmp_path: 
     assert window.viewport_stack.width() >= 300
     assert window.main_splitter.widget(0).width() >= 210
     assert window.main_splitter.widget(2).width() >= 250
-    assert window.toolbar_layout.indexOf(window.zoom_out_button) > window.toolbar_layout.indexOf(window.redo_button)
+    assert window.toolbar_layout.indexOf(window.export_all_button) > window.toolbar_layout.indexOf(window.redo_button)
+    assert window.zoom_out_button.parentWidget() is window.center_tool_row
     window.close()
     qt.processEvents()
 
