@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
 from PySide6.QtCore import QPoint, QSettings
 from PySide6.QtGui import QUndoCommand
-from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QStyle
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QStyle
 
 from tilenamer.config import CategoryRule
 from tilenamer.exporter import effective_output_directory, output_asset_count
@@ -29,6 +29,47 @@ def app() -> QApplication:
 
 def preferences(path: Path) -> Preferences:
     return Preferences(QSettings(str(path), QSettings.Format.IniFormat))
+
+
+def test_export_ui_cancel_success_and_failed_write_results(tmp_path, monkeypatch):
+    qt = app()
+    window = MainWindow(ROOT, preferences(tmp_path / "prefs.ini"))
+    source = tmp_path / "sheet.png"
+    Image.new("RGBA", (64, 32), (10, 20, 30, 80)).save(source)
+    assert window._load_source(source)
+    window.category_tree.setCurrentItem(window.category_items["Platform_Center"])
+    window.assign_region(0, 0, 1, 1)
+    window.assign_region(1, 0, 1, 1)
+    window.set_export_base_directory(tmp_path / "output")
+    folder = window.effective_output_path()
+    folder.mkdir(parents=True)
+    first = folder / "Platform_Center_00.png"
+    second = folder / "Platform_Center_01.png"
+    first.write_bytes(b"keep")
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[1:]))
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: messages.append(args[1:]))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
+    window.export_all_button.click()
+    assert first.read_bytes() == b"keep" and not second.exists()
+    assert "취소" in window.statusBar().currentMessage()
+    assert not messages
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    window.export_all_button.click()
+    assert messages[-1] == ("내보내기 완료", "PNG 2개 저장 · 새 파일 1개 · 덮어쓰기 1개")
+    if os.name == "nt":
+        before = (first.read_bytes(), second.read_bytes())
+        # Windows' ordinary read handle does not share delete/rename access.
+        with second.open("rb"):
+            window.export_all_button.click()
+        title, message = messages[-1]
+        assert title == "내보내기 실패"
+        assert "저장 0개" in message and second.name in message
+        assert (first.read_bytes(), second.read_bytes()) == before
+    assert set(folder.iterdir()) == {first, second}
+    window.close()
+    qt.processEvents()
 
 
 def rendered_contrast(widget) -> tuple[tuple[int, int, int], float]:

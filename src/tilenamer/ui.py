@@ -27,8 +27,8 @@ from . import __version__
 from .config import CategoryRule, load_categories
 from .custom_tags import validate_temporary_tag
 from .exporter import (
-    build_export_plan, effective_output_directory, export_tiles,
-    find_existing_collisions, output_asset_count,
+    ExportWriteError, build_export_plan, effective_output_directory, export_tiles,
+    find_existing_collisions, output_asset_count, snapshot_export_collisions,
 )
 from .history import (
     AlignmentStateCommand, AssignmentStateCommand, LayerVisibilityCommand,
@@ -3127,8 +3127,8 @@ class MainWindow(QMainWindow):
             if not plan:
                 QMessageBox.information(self, "내보내기", "등록된 에셋이 없습니다.")
                 return
-            collisions = find_existing_collisions(plan)
-            overwrite = False
+            approved = snapshot_export_collisions(plan)
+            collisions = list(approved)
             if collisions:
                 preview = "\n".join(str(path) for path in collisions[:10])
                 if len(collisions) > 10:
@@ -3140,15 +3140,39 @@ class MainWindow(QMainWindow):
                     QMessageBox.StandardButton.No,
                 )
                 if answer != QMessageBox.StandardButton.Yes:
+                    self.statusBar().showMessage("내보내기를 취소했습니다. 저장 0개.", 4000)
                     return
-                overwrite = True
             written = export_tiles(
-                self.source_image, plan, overwrite=overwrite, grid=self.grid_reference
+                self.source_image, plan, overwrite=bool(approved), grid=self.grid_reference,
+                approved_overwrites=approved,
             )
+        except ExportWriteError as error:
             self._update_output_bar()
-            QMessageBox.information(self, "내보내기 완료", f"PNG 에셋 {len(written)}개를 생성했습니다.")
+            if error.written:
+                summary = f"PNG {len(error.written)}개 저장 완료 · 임시 파일 정리 필요"
+                title = "내보내기 완료 — 정리 필요"
+            elif error.unresolved:
+                summary = (f"일괄 저장 실패 · 복구 확인이 필요한 대상 {len(error.unresolved)}개\n"
+                           "아래 출력과 원본 백업을 확인한 뒤 다시 시도해 주세요.")
+                title = "내보내기 실패 — 복구 확인 필요"
+            else:
+                summary = "저장 0개 · 기존 출력 파일 유지"
+                title = "내보내기 실패"
+            details = "\n".join((*error.unresolved, *error.cleanup))
+            message = f"{summary}\n\n{error}" + (f"\n\n{details}" if details else "")
+            if error.written:
+                QMessageBox.warning(self, title, message)
+            else:
+                QMessageBox.critical(self, title, message)
         except Exception as error:
-            QMessageBox.critical(self, "내보내기 실패", str(error))
+            QMessageBox.critical(self, "내보내기 실패", f"저장 0개\n\n{error}")
+        else:
+            self._update_output_bar()
+            QMessageBox.information(
+                self, "내보내기 완료",
+                f"PNG {len(written)}개 저장 · 새 파일 {len(written) - len(approved)}개"
+                f" · 덮어쓰기 {len(approved)}개",
+            )
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self.placement_preview_window is not None:

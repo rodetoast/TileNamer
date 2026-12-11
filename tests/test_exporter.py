@@ -4,7 +4,11 @@ import pytest
 from PIL import Image
 
 from tilenamer.config import CategoryRule
-from tilenamer.exporter import build_export_plan, export_tiles, find_existing_collisions
+from tilenamer import exporter
+from tilenamer.exporter import (
+    ExportWriteError, build_export_plan, export_tiles, find_existing_collisions,
+    snapshot_export_collisions,
+)
 from tilenamer.model import AssetAssignment, AssignmentModel
 
 
@@ -81,3 +85,150 @@ def test_top_sequence_exports_like_a_normal_rectangular_assignment(tmp_path: Pat
     assert written[0].name == f"{name}_00.png"
     with Image.open(written[0]) as tile:
         assert tile.size == (64, 32)
+
+
+def _pair(root):
+    return build_export_plan(
+        root, AssignmentModel({"Wall_Top": [(0, 0), (1, 0)]}),
+        [CategoryRule("Wall_Top", "Wall_Top")],
+    )
+
+
+def test_preflight_rejects_late_invalid_crop_without_touching_output(tmp_path):
+    plan = _pair(tmp_path)
+    first = plan[0].output_path
+    first.parent.mkdir()
+    first.write_bytes(b"original")
+    with pytest.raises(ValueError, match=plan[1].output_path.name):
+        export_tiles(Image.new("RGBA", (32, 32)), plan, overwrite=True)
+    assert list(first.parent.iterdir()) == [first]
+    assert first.read_bytes() == b"original"
+
+
+def test_png_preparation_failure_does_not_publish_anything(tmp_path, monkeypatch):
+    plan = _pair(tmp_path)
+    save = Image.Image.save
+    calls = 0
+
+    def fail_second(image, stream, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stream.write(b"incomplete PNG")
+            raise OSError("injected encode failure")
+        return save(image, stream, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, "save", fail_second)
+    with pytest.raises(ExportWriteError, match="injected encode failure") as caught:
+        export_tiles(Image.new("RGBA", (64, 32)), plan)
+    assert not caught.value.unresolved
+    assert not list(plan[0].output_path.parent.iterdir())
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_second_publish_rolls_back_batch(tmp_path, monkeypatch, existing):
+    plan = _pair(tmp_path)
+    first, second = (item.output_path for item in plan)
+    first.parent.mkdir()
+    if existing:
+        first.write_bytes(b"original first")
+        second.write_bytes(b"original second")
+    publish = exporter._publish_new
+
+    def fail_second(source, target):
+        if source.suffix == ".png" and target == second:
+            raise PermissionError("injected Windows write failure")
+        return publish(source, target)
+
+    monkeypatch.setattr(exporter, "_publish_new", fail_second)
+    with pytest.raises(ExportWriteError, match="injected Windows write failure") as caught:
+        export_tiles(Image.new("RGBA", (64, 32)), plan, overwrite=existing)
+    assert not caught.value.unresolved
+    assert not caught.value.cleanup
+    if existing:
+        assert {p.name: p.read_bytes() for p in first.parent.iterdir()} == {
+            first.name: b"original first", second.name: b"original second",
+        }
+    else:
+        assert not list(first.parent.iterdir())
+
+
+def test_intervening_file_kept_and_blocked_restore_preserves_backup(tmp_path, monkeypatch):
+    plan = _pair(tmp_path)
+    first, second = (item.output_path for item in plan)
+    first.parent.mkdir()
+    second.write_bytes(b"original second")
+    publish = exporter._publish_new
+
+    def concurrent_write(source, target):
+        if source.suffix == ".png" and target == second:
+            target.write_bytes(b"unrelated file")
+        return publish(source, target)
+
+    monkeypatch.setattr(exporter, "_publish_new", concurrent_write)
+    with pytest.raises(ExportWriteError) as caught:
+        export_tiles(Image.new("RGBA", (64, 32)), plan, overwrite=True)
+    assert not first.exists()
+    assert second.read_bytes() == b"unrelated file"
+    backup, = second.parent.glob(".tilenamer-export-*/*.original")
+    assert backup.read_bytes() == b"original second"
+    assert str(backup) in caught.value.unresolved[0]
+
+
+def test_overwrite_approval_is_limited_to_unchanged_snapshot(tmp_path):
+    plan = _pair(tmp_path)
+    first, second = (item.output_path for item in plan)
+    first.parent.mkdir()
+    first.write_bytes(b"original")
+    approved = snapshot_export_collisions(plan)
+    second.write_bytes(b"added during confirmation")
+    with pytest.raises(OSError, match="승인 후"):
+        export_tiles(Image.new("RGBA", (64, 32)), plan, overwrite=True,
+                     approved_overwrites=approved)
+    assert first.read_bytes() == b"original"
+    assert second.read_bytes() == b"added during confirmation"
+
+
+def test_approved_overwrite_and_new_file_leave_no_temporary_files(tmp_path):
+    plan = _pair(tmp_path)
+    first, second = (item.output_path for item in plan)
+    first.parent.mkdir()
+    first.write_bytes(b"original")
+    approved = snapshot_export_collisions(plan)
+    assert export_tiles(Image.new("RGBA", (64, 32), (51, 61, 71, 81)), plan,
+                        overwrite=True, approved_overwrites=approved) == [first, second]
+    assert set(first.parent.iterdir()) == {first, second}
+    with Image.open(first) as image:
+        assert image.mode == "RGBA" and image.getpixel((0, 0)) == (51, 61, 71, 81)
+
+
+def test_directory_at_later_target_is_rejected_before_first_write(tmp_path):
+    plan = _pair(tmp_path)
+    first, second = (item.output_path for item in plan)
+    second.mkdir(parents=True)
+    with pytest.raises(OSError, match=second.name):
+        export_tiles(Image.new("RGBA", (64, 32)), plan, overwrite=True)
+    assert not first.exists()
+    assert list(second.parent.iterdir()) == [second]
+
+
+def test_cleanup_failure_reports_real_successful_outputs(tmp_path, monkeypatch):
+    plan = _pair(tmp_path)
+    unlink = Path.unlink
+
+    def fail_backup_cleanup(path, *args, **kwargs):
+        if path.suffix == ".original":
+            raise PermissionError("injected cleanup failure")
+        return unlink(path, *args, **kwargs)
+
+    first = plan[0].output_path
+    first.parent.mkdir()
+    first.write_bytes(b"original")
+    monkeypatch.setattr(Path, "unlink", fail_backup_cleanup)
+    with pytest.raises(ExportWriteError) as caught:
+        export_tiles(Image.new("RGBA", (64, 32)), plan, overwrite=True)
+    assert caught.value.written == tuple(item.output_path for item in plan)
+    assert caught.value.cleanup and not caught.value.unresolved
+    for item in plan:
+        with Image.open(item.output_path) as image:
+            assert image.size == (32, 32)
