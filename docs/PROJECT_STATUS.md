@@ -16,6 +16,14 @@
 
 ## 개발과 검증
 
+### STL V3 수동 테스트 후속 1차 (2026-12-11)
+
+- 기준 `5acd1bf`, [구현 커밋](https://github.com/rodetoast/TileNamer/commit/765ae659e338ce906073f95f0583271dfe27a275), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [Windows 화면과 재현 기록](ui-reviews/stl-v3-manual-followup/README.md) 및 [개발자 콘솔·CLI 사용법](../README.md#개발자-콘솔과-cli).
+- Aseprite가 애니메이션을 번호가 붙은 여러 PNG로 내보낸 뒤 TileNamer가 고정된 이름만 찾아 실패했다. 원본을 변경하지 않고 전체 프레임의 레이어·셀 정보를 수집한 뒤 첫 프레임 PNG만 생성한다. 로컬 업무 문서 4개에서 기존 첫 프레임과 RGBA 픽셀 및 원본 해시가 일치했다.
+- Aseprite 오류에 실패 단계, 대응, 상세 보기·복사를 추가했다. 로컬 개발자 콘솔, 상세 로그 옵션, 격리된 소스 CLI를 추가했다. Windows 제목 표시줄은 새 창과 실행 중 테마 변경에 맞춰 갱신한다.
+- 관련 테스트 76개 통과. 마지막 임시 폴더·오류 단계 보완 후 직접 관련 21개 재검증, `compileall` 및 diff 검사 통과. 동일 개발 PC에서 실제 Aseprite, 합성 자료, 여섯 종류의 Windows 창을 검증했다.
+- 출력 안전성, 타일 규칙, 프로젝트 v9, 승인 아이콘, 사용자 설정 및 `tilenamer`를 유지했다. 운영은 Rod19의 v0.1.6 RC3이며 후속 소스의 패키지와 별도 PC는 이번 검증 범위 밖이다.
+
 ### STL V3 UI Polish (2026-12-11)
 
 - 승인 기준 `ca833b3`, 구현 [`7332a42`](https://github.com/rodetoast/TileNamer/commit/7332a42d1cb684944e62cb1fea97de192d223b3d), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [실제 Windows 화면 7장](ui-reviews/stl-v3-polish/README.md).
