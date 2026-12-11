@@ -344,16 +344,13 @@ def test_footer_separates_solid_fallback_from_missing_in_both_themes(
     window.refresh_preview()
     result = window.canvas.result
     assert result is not None and result.fallback_cell_count > 0
-    assert window.summary_label.text() == (
-        f"준비된 역할 {len(result.ready_roles)} / {len(result.required_roles)} · "
-        f"대체 셀 {result.fallback_cell_count} · 누락 셀 {result.missing_cell_count}"
-    )
+    assert window.summary_label.text() == "직접 등록 1/20 역할 · 배치 7/88 셀 · 누락 76 셀"
     assert window.summary_label.isVisible()
     assert not window.details_scroll.isVisible()
     rows = [window.details_scroll.topLevelItem(i)
             for i in range(window.details_scroll.topLevelItemCount())]
     assert all(row.text(1) != "Solid_LeftBridge" for row in rows if row.text(0) == "누락")
-    assert any(row.text(0) == "대체" and row.text(1) == "Solid_LeftBridge → Solid_Left"
+    assert any(row.text(0) == "허용된 대체" and row.text(1) == "Solid_LeftBridge → Solid_Left"
                and row.text(2) == "1" for row in rows)
     assert window.summary_label.palette().color(window.summary_label.foregroundRole()).isValid()
     window.close()
@@ -377,7 +374,7 @@ def test_fallback_click_navigates_required_leaf_and_reports_source(tmp_path: Pat
     assert window.current_category() == "Solid_LeftBridge"
     assert window.assignment_list.count() == 0
     assert window.statusBar().currentMessage() == (
-        "Solid_LeftBridge가 필요합니다. 현재 Solid_Left_00.png을 대체 표시 중입니다."
+        "허용된 대체: Solid_LeftBridge → Solid_Left_00.png"
     )
     window.close()
 

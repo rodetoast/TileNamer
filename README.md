@@ -61,9 +61,11 @@ GUI를 열지 않고 설치 상태만 확인하려면 `run_app.bat --check`를 �
 | --- | --- |
 | `help`, `status` | 명령 목록과 현재 이미지 크기, 격자, 등록 수, 테마 및 변경 상태 조회 |
 | `load <파일 경로>` | 실제 이미지/Aseprite 로드. GUI 콘솔에서는 저장하지 않은 작업이 있으면 중단 |
+| `load-project <프로젝트 경로>` | 기존 프로젝트 로더로 저장된 타일 등록을 읽기. 저장하지 않은 작업이 있으면 중단 |
 | `layers`, `layer <번호> <on\|off>` | 현재 레이어 번호와 표시 상태 조회 및 실제 재렌더 |
 | `grid image`, `grid document`, `grid layer <번호>` | 사용 가능한 격자 기준 선택. GUI에서는 기존 변경 확인 절차 적용 |
 | `preview <세트> [패턴]` | 현재 이미지의 실제 배치 계산 및 역할·셀 수 조회. 예를 들어 `preview Solid 외곽` |
+| `preview-cell <x> <y>` | 열린 미리보기에서 좌상단 `0 0` 기준의 논리 셀 판정 조회. 요구 역할, 직접·대체 후보, 실제 사용 역할·기준 좌표·점유 셀과 대체 이유 포함 |
 | `capture <새 PNG 경로>`, `capture-preview <새 PNG 경로>` | 주 창 또는 미리보기의 Qt 콘텐츠 캡처. 기존 파일 덮어쓰기를 거부하며 Windows 제목 표시줄은 캡처 범위 밖 |
 | `log on`, `log off` | 현재 프로세스의 상세 기록 전환 |
 
@@ -72,6 +74,12 @@ GUI를 열지 않고 설치 상태만 확인하려면 `run_app.bat --check`를 �
 ```powershell
 python main.py --debug-command 'load C:\QA\synthetic sheet.aseprite' --debug-command layers --debug-command 'layer 2 off' --debug-command 'grid document' --debug-command 'preview Solid' --debug-command 'capture-preview C:\QA\preview.png'
 ```
+
+```powershell
+python main.py --debug-command 'load-project C:\QA\synthetic.tilenamer.json' --debug-command 'preview Solid' --debug-command 'preview-cell 2 0'
+```
+
+`preview`의 `registered_roles`는 직접 후보가 있는 역할 수이며 크기가 맞지 않는 후보도 포함합니다. `placed_cells`는 멀티셀 점유와 대체를 포함해 실제로 채워진 논리 셀 수입니다. 기존 `ready_roles`와 `cells`는 호환용으로 유지하며, 좌표별 판정은 `preview-cell`에서 확인합니다.
 
 향후 Windows EXE를 만들 때는 루트의 다중 해상도 `icon.ico`를 정식 아이콘으로 사용해
 `PyInstaller --icon=icon.ico ...` 또는 spec 파일의 `icon='icon.ico'`를 지정해야 합니다.

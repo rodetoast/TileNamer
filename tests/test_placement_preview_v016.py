@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from tilenamer.model import AssetAssignment, AssignmentModel
 from tilenamer.placement import (
-    SAMPLE_PATTERNS, available_families, available_patterns, build_placement_result,
+    SAMPLE_PATTERNS, PlacementInspection, available_families, available_patterns, build_placement_result,
     deterministic_candidate_index, resolve_platform_connections, resolve_platform_role,
     resolve_terrain_role,
 )
@@ -26,6 +26,55 @@ from tilenamer.grid import GridReference
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_later_multicell_placement_replaces_earlier_missing_diagnostic() -> None:
+    role = "Solid_Right"
+    model = AssignmentModel({
+        role: [AssetAssignment(role, x, 0, *size) for x, size in
+               zip((0, 5, 10), ((1, 1), (3, 2), (2, 1)))],
+    })
+    result = build_placement_result("Solid", model)
+    coord = (17, 1)
+    matches = [cell for cell in result.cells if coord in cell.occupied_cells]
+    assert len(matches) == 1 and (matches[0].x, matches[0].y) == (18, 1)
+    state = PlacementInspection(result, model).at(coord)
+    assert state["required_role"] == "Solid_Inner" and not state["direct_registered"]
+    assert state["status"] == "MULTICELL_OCCUPIED" and state["rendered_role"] == role
+    assert dict(result.missing_counts)["Solid_Inner"] == sum(
+        cell.required_role == "Solid_Inner" and cell.is_missing for cell in result.cells
+    )
+
+
+def test_selection_tracks_irregular_footprint_and_survives_toggles_and_refresh() -> None:
+    qt = app()
+    role = "Solid_TopSequence_Repeat_01"
+    model = AssignmentModel({role: [
+        AssetAssignment(role, 0, 0, selected_cells=((0, 0), (1, 0), (0, 1))),
+    ]})
+    source = PlacementPreviewSource(model, Image.new("RGBA", (64, 64), (80, 120, 140, 255)),
+                                    GridReference(), ((138, 143, 150, 255), (107, 112, 119, 255)))
+    result = build_placement_result("Top Sequence 01", model, "최소 시퀀스")
+    canvas = PlacementCanvas()
+    canvas.resize(640, 320)
+    canvas.set_preview(result, source)
+    canvas.show()
+    qt.processEvents()
+    target = (2, 0)
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=canvas.logical_cell_center(target).toPoint())
+    assert canvas.selected_coord == target
+    assert "직접 등록 후보: 1개" in canvas.toolTip() and "실제 점유 3셀" in canvas.toolTip()
+    assert canvas.hit_test(canvas.logical_cell_center((2, 1))) is None
+    assert canvas.inspection.at((2, 1))["status"] == "UNSELECTED_CELL"
+    canvas.set_guides_enabled(False)
+    canvas.set_diagnostics_enabled(False)
+    canvas.set_preview(result, source)
+    qt.processEvents()
+    assert canvas.hovered_cell is None and canvas.selected_coord == target
+    assert grabbed_image_contains(canvas, canvas.selection_color)
+    canvas.set_preview(build_placement_result("Top Sequence 01", model, "긴 시퀀스"), source)
+    assert canvas.selected_coord is None
+    canvas.close()
 
 
 def app() -> QApplication:
@@ -703,6 +752,10 @@ def test_missing_preview_click_selects_category_without_dirtying(tmp_path: Path)
     assert window.assignment_list.currentRow() == -1
     assert window.assignment_list.count() == 0
     assert window.statusBar().currentMessage() == f"이 타일이 필요합니다: {missing.category}"
+    optional = next(cell for cell in preview.canvas.result.cells if cell.is_optional_absent)
+    preview._canvas_tile_clicked(optional)
+    assert window.current_category() == optional.category
+    assert window.statusBar().currentMessage() == f"선택 역할이 등록되지 않았습니다: {optional.category}"
     assert window.isWindowModified() == dirty_before
     window.close()
     qt.processEvents()
@@ -729,7 +782,7 @@ def test_wall_diagonal_fallback_hover_and_click_navigate_missing_role(
     assert preview is not None
     preview.family_combo.setCurrentText("Wall")
     wait_for_preview()
-    assert preview.summary_label.text() == "준비된 역할 13 / 15 · 대체 셀 2 · 누락 셀 2"
+    assert preview.summary_label.text() == "직접 등록 13/15 역할 · 배치 56/56 셀 · 누락 0 셀 · 대체 경고 2 셀"
     assert any(row.text(0) == "대체 경고" and row.text(1).startswith("Wall_InnerSlash →")
                for row in (preview.details_scroll.topLevelItem(i)
                            for i in range(preview.details_scroll.topLevelItemCount())))
@@ -744,8 +797,7 @@ def test_wall_diagonal_fallback_hover_and_click_navigate_missing_role(
     assert window.current_category() == "Wall_InnerBackslash"
     assert window.assignment_list.count() == 0
     assert window.statusBar().currentMessage() == (
-        "Wall_InnerBackslash가 필요합니다. "
-        "현재 Wall_Inner_00.png을 대체 표시 중입니다."
+        "대체 경고: Wall_InnerBackslash → Wall_Inner_00.png"
     )
     window.close()
     qt.processEvents()
@@ -1001,7 +1053,7 @@ def test_top_sequence_family_widget_missing_and_exact_candidate_navigation(
     window.refresh_assignments()
     preview.family_combo.setCurrentText("Top Sequence 00")
     wait_for_preview()
-    assert preview.summary_label.text() == "준비된 역할 1 / 3 · 대체 셀 0 · 누락 셀 2"
+    assert preview.summary_label.text() == "직접 등록 1/3 역할 · 배치 3/12 셀 · 누락 9 셀"
     start_00 = next(cell for cell in preview.canvas.result.cells if cell.role == "Start")
     start_pixmap = preview.canvas.pixmaps[start_00.assignment_identity]
     assert (start_pixmap.width(), start_pixmap.height()) == (32, 96)

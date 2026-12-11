@@ -337,6 +337,6 @@ def test_filtered_multicell_hover_exact_locate_and_no_fit_status(tmp_path: Path)
     preview.refresh_preview()
     no_fit = next(cell for cell in preview.canvas.result.cells if cell.is_no_fit)
     preview._canvas_tile_clicked(no_fit)
-    assert window.statusBar().currentMessage() == "이 위치에 맞는 크기의 후보가 없습니다."
+    assert window.statusBar().currentMessage() == "이 위치의 크기·형상 또는 점유 조건에 맞는 후보가 없습니다."
     window.close()
     qt.processEvents()

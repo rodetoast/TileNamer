@@ -43,7 +43,7 @@ from .image_loader import (
     AsepriteLoadError, LoadedSource, load_source_document,
 )
 from .model import AssetAssignment, AssignmentModel, normalized_region
-from .placement import AssignmentIdentity, PlacementCell
+from .placement import ALLOWED_FALLBACK, AssignmentIdentity, PlacementCell
 from .placement_window import PlacementPreviewSource, PlacementPreviewWindow
 from .project import TileProject
 from .preferences import Preferences
@@ -1505,6 +1505,9 @@ class MainWindow(QMainWindow):
             self.placement_preview_window.missing_role_locate_requested.connect(
                 self._locate_preview_missing_role
             )
+            self.placement_preview_window.optional_role_locate_requested.connect(
+                lambda category: self._locate_preview_missing_role(category, optional=True)
+            )
             self.placement_preview_window.no_fit_role_requested.connect(
                 self._locate_preview_no_fit_role
             )
@@ -1551,12 +1554,13 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-    def _locate_preview_missing_role(self, category: str) -> None:
+    def _locate_preview_missing_role(self, category: str, *, optional: bool = False) -> None:
         if not self._select_preview_category(category):
             return
         self._stop_locate_flash()
         self.assignment_list.setCurrentRow(-1)
-        self.statusBar().showMessage(f"이 타일이 필요합니다: {category}", 2200)
+        message = "선택 역할이 등록되지 않았습니다" if optional else "이 타일이 필요합니다"
+        self.statusBar().showMessage(f"{message}: {category}", 2200)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -1566,10 +1570,9 @@ class MainWindow(QMainWindow):
             return
         self._stop_locate_flash()
         self.assignment_list.setCurrentRow(-1)
+        reason = "허용된 대체" if cell.fallback_severity == ALLOWED_FALLBACK else "대체 경고"
         self.statusBar().showMessage(
-            f"{cell.required_role}가 필요합니다. "
-            f"현재 {cell.filename or cell.rendered_source_role}을 대체 표시 중입니다.",
-            3200,
+            f"{reason}: {cell.required_role} → {cell.filename or cell.rendered_source_role}", 3200,
         )
         self.show()
         self.raise_()
@@ -1580,7 +1583,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_locate_flash()
         self.assignment_list.setCurrentRow(-1)
-        self.statusBar().showMessage("이 위치에 맞는 크기의 후보가 없습니다.", 2600)
+        self.statusBar().showMessage("이 위치의 크기·형상 또는 점유 조건에 맞는 후보가 없습니다.", 2600)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -3244,8 +3247,10 @@ class MainWindow(QMainWindow):
 
     def load_project(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "프로젝트 불러오기", "", "TileNamer 프로젝트 (*.tilenamer.json)")
-        if not path:
-            return
+        if path:
+            self._load_project_path(Path(path))
+
+    def _load_project_path(self, path: Path, *, show_error: bool = True) -> None:
         try:
             project = TileProject.load(path)
             if project.tile_size != 32:
@@ -3288,6 +3293,7 @@ class MainWindow(QMainWindow):
             self._apply_source(
                 source_path, candidate, keep_assignments=True,
                 preserve_grid_settings=True,
+                notify_mismatch=show_error,
             )
             self._populate_category_tree()
             target = self.category_items.get(self.current_category())
@@ -3300,6 +3306,8 @@ class MainWindow(QMainWindow):
             self._sync_project_dirty_state()
             self._update_output_bar()
         except Exception as error:
+            if not show_error:
+                raise
             self._show_source_error("프로젝트 불러오기 실패", error)
 
     def export_all(self) -> None:

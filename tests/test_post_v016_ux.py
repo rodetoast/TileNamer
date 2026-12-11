@@ -102,7 +102,7 @@ def test_empty_actual_four_layer_states_are_independent(tmp_path: Path) -> None:
     assert result is not None
     assert not result.ready_roles
     assert all(cell.assignment_identity is None for cell in result.cells)
-    assert preview.summary_label.text().startswith("준비된 역할 0 /")
+    assert preview.summary_label.text() == "직접 등록 0/20 역할 · 배치 0/88 셀 · 누락 82 셀"
 
     preview.guide_toggle.setChecked(False)
     preview.diagnostic_toggle.setChecked(False)

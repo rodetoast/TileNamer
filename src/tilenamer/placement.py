@@ -15,6 +15,9 @@ MISSING = "MISSING"
 OPTIONAL_ABSENT = "OPTIONAL_ABSENT"
 ALLOWED_FALLBACK = "ALLOWED_FALLBACK"
 WARNING_FALLBACK = "WARNING_FALLBACK"
+MULTICELL_OCCUPIED = "MULTICELL_OCCUPIED"
+UNSELECTED_CELL = "UNSELECTED_CELL"
+OUTSIDE_PATTERN = "OUTSIDE_PATTERN"
 
 
 SAMPLE_PATTERNS: dict[str, dict[str, tuple[str, ...]]] = {
@@ -184,6 +187,7 @@ class PlacementResult:
     no_fit_counts: tuple[tuple[str, int], ...] = ()
     fallback_counts: tuple[tuple[str, str, int], ...] = ()
     optional_absent_counts: tuple[tuple[str, int], ...] = ()
+    logical_roles: tuple[tuple[LogicalCoord, str], ...] = ()
 
     @property
     def missing_cell_count(self) -> int:
@@ -200,6 +204,69 @@ class PlacementResult:
     @property
     def resolution_counts(self) -> tuple[tuple[str, int], ...]:
         return tuple(sorted(Counter(cell.resolution_state for cell in self.cells).items()))
+
+
+class PlacementInspection:
+    """Coordinate-level view of the final placements and their canonical roles."""
+
+    def __init__(self, result: PlacementResult, model: AssignmentModel):
+        self.result = result
+        self.model = model
+        self.cells = {position: cell for cell in result.cells for position in cell.occupied_cells}
+        self.roles = (dict(result.logical_roles) if result.logical_roles else
+                      {position: cell.required_role for position, cell in self.cells.items()})
+
+    @property
+    def registered_role_count(self) -> int:
+        return sum(bool(self.model.assets(role)) for role in self.result.required_roles)
+
+    @property
+    def placed_cell_count(self) -> int:
+        return sum(cell.assignment_identity is not None for cell in self.cells.values())
+
+    def coordinate_status(self, position: LogicalCoord) -> str:
+        cell = self.cells.get(position)
+        if cell is None:
+            return UNSELECTED_CELL if position in self.roles else OUTSIDE_PATTERN
+        if cell.is_reference_fallback:
+            return cell.fallback_severity or cell.resolution_state
+        if cell.assignment_identity is not None and position != (cell.x, cell.y):
+            return MULTICELL_OCCUPIED
+        return cell.resolution_state
+
+    def at(self, position: LogicalCoord) -> dict:
+        cell = self.cells.get(position)
+        role = self.roles.get(position, cell.required_role if cell else None)
+        rule = REFERENCE_FALLBACK_RULES.get(role)
+
+        def candidates(category):
+            return [
+                {"index": index, "size": (asset.width_cells, asset.height_cells),
+                 "selected_cell_count": len(asset.selected_cells or ())}
+                for index, asset in enumerate(self.model.assets(category))
+            ]
+
+        rendered = cell is not None and cell.assignment_identity is not None
+        direct = candidates(role) if role else []
+        return {
+            "coordinate": position,
+            "status": self.coordinate_status(position),
+            "required_role": role,
+            "direct_registered": bool(direct),
+            "direct_candidates": direct,
+            "fallback_candidates": candidates(rule.source_category) if rule else [],
+            "fallback_role": rule.source_category if rule else None,
+            "rendered_role": cell.rendered_source_role if cell else None,
+            "anchor": (cell.x, cell.y) if cell else None,
+            "anchor_role": cell.required_role if cell else None,
+            "candidate_index": cell.candidate_index if cell else None,
+            "filename": cell.filename if cell else None,
+            "size": (cell.width_cells, cell.height_cells) if cell else None,
+            "occupied_cells": cell.occupied_cells if rendered else (),
+            "diagnostic_cells": cell.occupied_cells if cell and not rendered else (),
+            "fallback_reason": cell.fallback_reason if cell else None,
+            "fallback_severity": cell.fallback_severity if cell else None,
+        }
 
 
 def _occupied(pattern: Sequence[str]) -> set[LogicalCoord]:
@@ -771,6 +838,7 @@ def _build_top_sequence_result(
     no_fit: Counter[str] = Counter()
     cells: list[PlacementCell] = []
     logical_occupied: set[LogicalCoord] = set()
+    logical_roles: list[tuple[LogicalCoord, str]] = []
     x = 0
     height = reference_height
     for part in parts:
@@ -806,6 +874,7 @@ def _build_top_sequence_result(
             else:
                 missing[category] += 1
         logical_occupied.update(bounds)
+        logical_roles.extend((position, category) for position in bounds)
         cells.append(_make_cell(
             (x, 0), _LogicalRole(family, part), category,
             candidate_index, assignment, footprint, diagnostic=diagnostic,
@@ -825,6 +894,7 @@ def _build_top_sequence_result(
         missing_counts=tuple(sorted(missing.items())),
         logical_occupied=frozenset(logical_occupied),
         no_fit_counts=tuple(sorted(no_fit.items())),
+        logical_roles=tuple(logical_roles),
     )
 def build_placement_result(
     family: str,
@@ -850,12 +920,7 @@ def build_placement_result(
     )
     logical_roles = _resolve_logical_roles(family, occupied)
     cells: list[PlacementCell] = []
-    missing: Counter[str] = Counter()
-    no_fit: Counter[str] = Counter()
-    fallback_counts: Counter[tuple[str, str]] = Counter()
-    optional_absent: Counter[str] = Counter()
     required = {logical.category for logical in logical_roles.values()}
-    ready: set[str] = set()
     covered: set[LogicalCoord] = set()
 
     # Resolve competing multi-cell placements globally using the reference role
@@ -886,13 +951,6 @@ def build_placement_result(
         if any(position in covered for position in proposal.footprint):
             continue
         covered.update(proposal.footprint)
-        for position in proposal.footprint:
-            if position == proposal.anchor and proposal.fallback_for is not None:
-                if proposal.fallback_for not in OPTIONAL_REFERENCE_ROLES:
-                    missing[proposal.fallback_for] += 1
-                fallback_counts[(proposal.fallback_for, proposal.actual_category)] += 1
-            else:
-                ready.add(logical_roles[position].category)
         cells.append(_make_cell(
             proposal.anchor,
             proposal.semantic,
@@ -930,24 +988,39 @@ def build_placement_result(
         if candidate_index is None:
             if candidates and category == semantic_category:
                 diagnostic = NO_FIT_CANDIDATE
-                no_fit[semantic_category] += 1
-                ready.add(semantic_category)
             elif semantic_category in OPTIONAL_REFERENCE_ROLES:
-                optional_absent[semantic_category] += 1
                 diagnostic = OPTIONAL_ABSENT
-            else:
-                missing[semantic_category] += 1
-        elif fallback_for is not None:
-            if semantic_category not in OPTIONAL_REFERENCE_ROLES:
-                missing[semantic_category] += 1
-            fallback_counts[(semantic_category, category)] += 1
         else:
-            ready.add(semantic_category)
             covered.update(placement_cells)
         cells.append(_make_cell(
             (x, y), semantic, category, candidate_index, assignment, placement_cells,
             fallback_for, diagnostic,
         ))
+
+    # A later anchor can cover an earlier unresolved position. Count and draw
+    # only diagnostics that remain after all actual footprints are reserved.
+    cells = [cell for cell in cells
+             if cell.assignment_identity is not None or (cell.x, cell.y) not in covered]
+    missing: Counter[str] = Counter()
+    no_fit: Counter[str] = Counter()
+    fallback_counts: Counter[tuple[str, str]] = Counter()
+    optional_absent: Counter[str] = Counter()
+    ready: set[str] = set()
+    for cell in cells:
+        role = cell.required_role
+        if cell.is_reference_fallback:
+            fallback_counts[(role, cell.category)] += 1
+            if role not in OPTIONAL_REFERENCE_ROLES:
+                missing[role] += 1
+        elif cell.is_no_fit:
+            no_fit[role] += 1
+            ready.add(role)
+        elif cell.is_missing:
+            missing[role] += 1
+        elif cell.is_optional_absent:
+            optional_absent[role] += 1
+        else:
+            ready.update(logical_roles[position].category for position in cell.occupied_cells)
     return PlacementResult(
         family=family,
         pattern_name=pattern_name,
@@ -964,4 +1037,5 @@ def build_placement_result(
             for (required, source), count in sorted(fallback_counts.items())
         ),
         optional_absent_counts=tuple(sorted(optional_absent.items())),
+        logical_roles=tuple((position, role.category) for position, role in logical_roles.items()),
     )

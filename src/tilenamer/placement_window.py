@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -8,7 +9,8 @@ from PIL import Image
 from PIL.ImageQt import ImageQt
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QIcon, QMouseEvent, QPainter, QPalette, QPen, QPixmap, QWheelEvent,
+    QColor, QIcon, QMouseEvent, QPainter, QPainterPath, QPainterPathStroker,
+    QPalette, QPen, QPixmap, QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
@@ -21,7 +23,9 @@ from .guides import GuideAsset, GuidePlacement, build_guide_placements, load_gui
 from .grid import GridReference
 from .model import AssignmentModel
 from .placement import (
-    ALLOWED_FALLBACK, WARNING_FALLBACK, PlacementCell, PlacementResult,
+    ALLOWED_FALLBACK, MISSING, MULTICELL_OCCUPIED, NO_FIT_CANDIDATE,
+    OPTIONAL_ABSENT, UNSELECTED_CELL, WARNING_FALLBACK,
+    PlacementCell, PlacementInspection, PlacementResult,
     available_families, available_patterns, build_placement_result,
 )
 from .preferences import Preferences
@@ -111,6 +115,7 @@ class PlacementCanvas(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.result: PlacementResult | None = None
+        self.inspection: PlacementInspection | None = None
         self.pixmaps: dict[object, QPixmap] = {}
         self.guide_placements: tuple[GuidePlacement, ...] = ()
         self.guide_pixmaps: dict[GuideAsset, QPixmap] = {}
@@ -130,6 +135,7 @@ class PlacementCanvas(QWidget):
         self.nofit_border_color = QColor(184, 112, 28, 190)
         self.warning_fill_color = QColor(210, 65, 65, 88)
         self.grid_color = QColor(235, 239, 242, 105)
+        self.selection_color = QColor(colors_for("dark").selection_border)
         self.zoom = 1.0
         self.pan_offset = QPointF()
         self.fit_mode = True
@@ -140,10 +146,16 @@ class PlacementCanvas(QWidget):
         self._press_pos: QPointF | None = None
         self._last_pan_pos: QPointF | None = None
         self.hovered_cell: PlacementCell | None = None
+        self.hovered_coord: tuple[int, int] | None = None
+        self.selected_coord: tuple[int, int] | None = None
 
     def set_preview(self, result: PlacementResult | None, source: PlacementPreviewSource) -> None:
+        if (result is None or self.result is None
+                or (result.family, result.pattern_name) != (self.result.family, self.result.pattern_name)):
+            self.selected_coord = None
         self.result = result
-        self.hovered_cell = None
+        self.inspection = PlacementInspection(result, source.model) if result else None
+        self._set_hovered_cell(None)
         self.alpha_colors = tuple(QColor(*color) for color in source.alpha_colors)
         self.pixmaps.clear()
         if result is not None and source.image is not None:
@@ -218,6 +230,7 @@ class PlacementCanvas(QWidget):
         self.warning_fill_color.setAlpha(88)
         self.grid_color = QColor(colors.primary_text)
         self.grid_color.setAlpha(105 if dark else 72)
+        self.selection_color = QColor(colors.selection_border)
         self.update()
 
     def fit_view(self) -> None:
@@ -304,13 +317,15 @@ class PlacementCanvas(QWidget):
         return origin + QPointF((coord[0] + .5) * scale, (coord[1] + .5) * scale)
 
     def hit_test(self, position: QPointF) -> PlacementCell | None:
+        coord = self._logical_coord(position)
+        return self.inspection.cells.get(coord) if self.inspection else None
+
+    def _logical_coord(self, position: QPointF) -> tuple[int, int] | None:
         scale, origin = self._view_transform()
         if self.result is None or scale <= 0:
             return None
         world = (position - origin) / scale
-        coord = (math.floor(world.x()), math.floor(world.y()))
-        return next((cell for cell in reversed(self.result.cells)
-                     if coord in cell.occupied_cells), None)
+        return (math.floor(world.x()), math.floor(world.y()))
 
     def sizeHint(self) -> QSize:  # noqa: N802
         return QSize(720, 420)
@@ -350,7 +365,7 @@ class PlacementCanvas(QWidget):
             self.update()
             event.accept()
         else:
-            self._set_hovered_cell(self.hit_test(event.position()))
+            self._set_hovered_cell(self.hit_test(event.position()), self._logical_coord(event.position()))
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
@@ -363,11 +378,14 @@ class PlacementCanvas(QWidget):
                        else Qt.CursorShape.ArrowCursor)
         if not was_panning and press_pos is not None:
             if (event.position() - press_pos).manhattanLength() <= 5:
+                coord = self._logical_coord(event.position())
                 cell = self.hit_test(event.position())
+                self.selected_coord = coord if cell is not None else None
+                self.update()
                 if cell is not None:
                     self.tile_clicked.emit(cell)
         if not self._space_down:
-            self._set_hovered_cell(self.hit_test(event.position()))
+            self._set_hovered_cell(self.hit_test(event.position()), self._logical_coord(event.position()))
         event.accept()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
@@ -401,27 +419,39 @@ class PlacementCanvas(QWidget):
         self._set_hovered_cell(None)
         self.unsetCursor()
 
-    def _set_hovered_cell(self, cell: PlacementCell | None) -> None:
-        if cell is self.hovered_cell:
+    def _set_hovered_cell(self, cell: PlacementCell | None,
+                          coord: tuple[int, int] | None = None) -> None:
+        if cell is self.hovered_cell and coord == self.hovered_coord:
             return
         self.hovered_cell = cell
-        self.setToolTip(self._provenance_tooltip(cell) if cell is not None else "")
+        self.hovered_coord = coord
+        self.setToolTip(self._provenance_tooltip(cell, coord) if cell is not None else "")
         self._update_interaction_cursor()
         self.update()
 
-    @staticmethod
-    def _provenance_tooltip(cell: PlacementCell) -> str:
+    def _provenance_tooltip(self, cell: PlacementCell,
+                            coord: tuple[int, int] | None = None) -> str:
+        data = self.inspection.at(coord or (cell.x, cell.y))
+        lines = [f"필요: {data['required_role']}",
+                 f"직접 등록 후보: {len(data['direct_candidates'])}개"]
         if cell.is_reference_fallback:
-            return (
-                f"필요: {cell.required_role}\n"
-                f"대체 표시: {cell.rendered_source_role}\n"
-                f"Source: {cell.filename or '—'}"
-            )
+            reason = ("브릿지 규칙에 따라 대응하는 일반 타일을 표시합니다."
+                      if cell.fallback_severity == ALLOWED_FALLBACK
+                      else "Wall 대각선 타일이 없어 Inner를 경고와 함께 표시합니다.")
+            lines.extend((f"대체 표시: {cell.rendered_source_role}", reason))
+        elif data["status"] == MULTICELL_OCCUPIED:
+            lines.append(f"멀티셀 점유: {cell.rendered_source_role} · 기준 좌표 ({cell.x}, {cell.y})")
+        elif cell.assignment_identity is not None:
+            lines.append(f"실제 사용: {cell.rendered_source_role}")
+        elif cell.is_no_fit:
+            lines.append("등록 후보가 있으나 이 위치의 크기·형상 또는 점유 조건에 맞지 않습니다.")
+        elif cell.is_optional_absent:
+            lines.append("선택 역할 미등록 · 브릿지 전용 타일과 배치 가능한 대체 후보가 없습니다.")
+        else:
+            lines.append("누락 · 배치할 수 있는 타일이 없습니다.")
         if cell.assignment_identity is not None:
-            return f"{cell.required_role}\n{cell.filename or '—'}"
-        if cell.is_no_fit:
-            return f"필요: {cell.required_role}\n이 위치에 맞는 크기의 후보가 없습니다"
-        return f"필요: {cell.required_role}"
+            lines.extend((cell.filename, f"{cell.width_cells}×{cell.height_cells} · 실제 점유 {len(cell.occupied_cells)}셀"))
+        return "\n".join(lines)
 
     def _update_interaction_cursor(self) -> None:
         if self._panning:
@@ -434,24 +464,21 @@ class PlacementCanvas(QWidget):
             cursor = Qt.CursorShape.ArrowCursor
         self.setCursor(cursor)
 
-    def _paint_hover_outline(self, painter: QPainter, cell: PlacementCell,
-                             scale: float, origin: QPointF) -> None:
-        occupied = set(cell.occupied_cells)
-        color = QColor("#ff9a76") if cell.is_warning else QColor("#55efff")
-        painter.setPen(QPen(color, 3.0, Qt.PenStyle.SolidLine,
+    def _paint_footprint_outline(self, painter: QPainter, cell: PlacementCell,
+                                  scale: float, origin: QPointF, *, selected: bool = False) -> None:
+        shape = QPainterPath()
+        for x, y in cell.occupied_cells:
+            shape.addRect(QRectF(origin.x() + x * scale, origin.y() + y * scale, scale, scale))
+        shape = shape.simplified()
+        if selected:
+            stroker = QPainterPathStroker()
+            stroker.setWidth(2 * min(3.5, scale / 8))
+            stroker.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+            shape = shape.subtracted(stroker.createStroke(shape))
+        color = self.selection_color if selected else QColor("#ff9a76" if cell.is_warning else "#55efff")
+        painter.setPen(QPen(color, 1.5 if selected else 3.0, Qt.PenStyle.SolidLine,
                             Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
-        for x, y in occupied:
-            left = origin.x() + x * scale
-            top = origin.y() + y * scale
-            right, bottom = left + scale, top + scale
-            if (x, y - 1) not in occupied:
-                painter.drawLine(QPointF(left, top), QPointF(right, top))
-            if (x + 1, y) not in occupied:
-                painter.drawLine(QPointF(right, top), QPointF(right, bottom))
-            if (x, y + 1) not in occupied:
-                painter.drawLine(QPointF(right, bottom), QPointF(left, bottom))
-            if (x - 1, y) not in occupied:
-                painter.drawLine(QPointF(left, bottom), QPointF(left, top))
+        painter.drawPath(shape)
 
     def _paint_actual(self, painter: QPainter, scale: float, origin: QPointF) -> None:
         if self.result is None:
@@ -548,12 +575,16 @@ class PlacementCanvas(QWidget):
                     painter.drawRect(QRectF(origin.x() + x * scale,
                                             origin.y() + y * scale, scale, scale))
         if self.hovered_cell is not None:
-            self._paint_hover_outline(painter, self.hovered_cell, scale, origin)
+            self._paint_footprint_outline(painter, self.hovered_cell, scale, origin)
+        selected = self.inspection.cells.get(self.selected_coord)
+        if selected is not None:
+            self._paint_footprint_outline(painter, selected, scale, origin, selected=True)
 
 
 class PlacementPreviewWindow(QWidget):
     assignment_locate_requested = Signal(object)
     missing_role_locate_requested = Signal(str)
+    optional_role_locate_requested = Signal(str)
     no_fit_role_requested = Signal(str)
     fallback_role_locate_requested = Signal(object)
 
@@ -591,9 +622,6 @@ class PlacementPreviewWindow(QWidget):
         title = QLabel("배치 미리보기", objectName="placementTitle")
         header.addWidget(title)
         header.addStretch(1)
-        back = QPushButton("작업 공간으로")
-        back.clicked.connect(self.close)
-        header.addWidget(back)
         outer.addLayout(header)
         controls = QFrame(objectName="placementControls")
         control_rows = QVBoxLayout(controls)
@@ -688,7 +716,11 @@ class PlacementPreviewWindow(QWidget):
             "", objectName="placementSummary",
         )
         self.summary_label.setWordWrap(True)
-        self.summary_label.setToolTip("예시·진단의 표시 설정은 집계에 영향을 주지 않습니다.")
+        self.summary_label.setToolTip(
+            "직접 등록은 패턴에 등장하는 역할 중 후보가 있는 역할 수입니다. "
+            "배치 수는 대체와 멀티셀을 포함해 실제로 점유한 논리 셀 수입니다. "
+            "예시·진단 표시 여부와 관계없이 집계합니다."
+        )
         self.details_toggle = QPushButton("배치 상세")
         self.details_toggle.setCheckable(True)
         self.details_toggle.setEnabled(False)
@@ -781,6 +813,8 @@ class PlacementPreviewWindow(QWidget):
     def _canvas_tile_clicked(self, cell: PlacementCell) -> None:
         if cell.is_reference_fallback:
             self.fallback_role_locate_requested.emit(cell)
+        elif cell.is_optional_absent:
+            self.optional_role_locate_requested.emit(cell.required_category)
         elif cell.is_no_fit:
             self.no_fit_role_requested.emit(cell.required_category)
         elif cell.assignment_identity is None:
@@ -869,8 +903,8 @@ class PlacementPreviewWindow(QWidget):
                 family, pattern, self.guide_registry,
             )
             self.empty_label.hide()
-        self._update_details(result)
         self.canvas.set_preview(result, source)
+        self._update_details()
         self.canvas.set_guides(
             guide_placements, self.guide_toggle.isChecked(),
             self.guide_opacity_slider.value(),
@@ -881,37 +915,38 @@ class PlacementPreviewWindow(QWidget):
         )
         self.refresh_count += 1
 
-    def _update_details(self, result: PlacementResult | None) -> None:
-        ready = len(result.ready_roles) if result else 0
-        required = len(result.required_roles) if result else 0
-        missing = result.missing_counts if result else ()
-        no_fit = result.no_fit_counts if result else ()
-        optional = result.optional_absent_counts if result else ()
-        warning_roles = {
-            (cell.required_role, cell.rendered_source_role)
-            for cell in result.cells if cell.fallback_severity == WARNING_FALLBACK
-        } if result else set()
-        regular, warnings = [], []
-        for role, source, count in (result.fallback_counts if result else ()):
-            group = warnings if (role, source) in warning_roles else regular
-            group.append((f"{role} → {source}", count))
-        no_fit_count = sum(count for _, count in no_fit)
-        summary = (f"준비된 역할 {ready} / {required} · "
-                   f"대체 셀 {result.fallback_cell_count if result else 0} · "
-                   f"누락 셀 {result.missing_cell_count if result else 0}")
-        if no_fit_count:
-            summary += f" · 크기 불일치 {no_fit_count}셀"
+    def _update_details(self) -> None:
+        inspection = self.canvas.inspection
+        counts: dict[str, Counter[str]] = {}
+        if inspection is not None:
+            for coord, role in inspection.roles.items():
+                status = inspection.coordinate_status(coord)
+                cell = inspection.cells.get(coord)
+                if status in (ALLOWED_FALLBACK, WARNING_FALLBACK, MULTICELL_OCCUPIED):
+                    if role != cell.rendered_source_role:
+                        role = f"{role} → {cell.rendered_source_role}"
+                counts.setdefault(status, Counter())[role] += 1
+            summary = (f"직접 등록 {inspection.registered_role_count}/{len(inspection.result.required_roles)} 역할 · "
+                       f"배치 {inspection.placed_cell_count}/{len(inspection.roles)} 셀 · "
+                       f"누락 {sum(counts.get(MISSING, {}).values())} 셀")
+            for status, caption in ((NO_FIT_CANDIDATE, "불일치"), (WARNING_FALLBACK, "대체 경고")):
+                if status in counts:
+                    summary += f" · {caption} {sum(counts[status].values())} 셀"
+        else:
+            summary = "이미지를 열면 배치와 누락을 확인할 수 있습니다."
         self.summary_label.setText(summary)
         sections = (
-            ("누락", "error", missing),
-            ("크기 불일치", "warning", no_fit),
-            ("대체 경고", "warning", warnings),
-            ("대체", "secondary_text", regular),
-            ("선택 역할 미등록", "secondary_text", optional),
+            (MISSING, "누락", "error"),
+            (NO_FIT_CANDIDATE, "크기·형상 불일치", "warning"),
+            (WARNING_FALLBACK, "대체 경고", "warning"),
+            (ALLOWED_FALLBACK, "허용된 대체", "secondary_text"),
+            (MULTICELL_OCCUPIED, "멀티셀 점유", "secondary_text"),
+            (OPTIONAL_ABSENT, "선택 역할 미등록", "secondary_text"),
+            (UNSELECTED_CELL, "비정형 타일의 빈 셀", "secondary_text"),
         )
         self.details_scroll.clear()
-        for caption, tone, entries in sections:
-            for role, count in entries:
+        for status, caption, tone in sections:
+            for role, count in sorted(counts.get(status, {}).items()):
                 row = QTreeWidgetItem(self.details_scroll, [caption, role, str(count)])
                 row.setData(0, Qt.ItemDataRole.UserRole, tone)
                 row.setToolTip(1, role)

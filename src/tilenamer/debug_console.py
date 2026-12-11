@@ -17,8 +17,9 @@ from .placement import available_families, available_patterns
 
 
 COMMANDS = (
-    "help", "status", "load <파일 경로>", "layers", "layer <번호> <on|off>",
+    "help", "status", "load <파일 경로>", "load-project <프로젝트 경로>", "layers", "layer <번호> <on|off>",
     "grid <image|document|layer 번호>", "preview <세트> [패턴]",
+    "preview-cell <x> <y>",
     "capture <새 PNG 경로>", "capture-preview <새 PNG 경로>", "log <on|off>",
 )
 
@@ -83,6 +84,12 @@ def _execute(window, command, argument):
             raise CommandError("작업을 먼저 저장한 다음 파일을 여세요.")
         window._load_source(_path(argument), show_error=False)
         return {"image_size": window.source_image.size, "layers": len(window._flatten_layers())}
+    if command == "load-project":
+        if window.project_dirty:
+            raise CommandError("작업을 먼저 저장한 다음 프로젝트를 여세요.")
+        window._load_project_path(_path(argument), show_error=False)
+        return {"image_size": window.source_image.size,
+                "assignments": sum(1 for _ in window.model.all_assets())}
     if command == "layers" and not argument:
         return {"layers": [
             {"number": number, "kind": layer.kind,
@@ -138,7 +145,29 @@ def _execute(window, command, argument):
         if result is None:
             raise CommandError("배치 미리보기를 보려면 이미지를 먼저 여세요.")
         return {"family": family, "pattern": pattern, "cells": len(result.cells),
-                "ready_roles": len(result.ready_roles), "required_roles": len(result.required_roles)}
+                "ready_roles": len(result.ready_roles), "required_roles": len(result.required_roles),
+                "registered_roles": preview.canvas.inspection.registered_role_count,
+                "placed_cells": preview.canvas.inspection.placed_cell_count,
+                "pattern_cells": len(preview.canvas.inspection.roles)}
+    if command == "preview-cell":
+        parts = argument.split()
+        if len(parts) != 2 or not all(value.isascii() and value.isdecimal() and len(value) <= 8
+                                     for value in parts):
+            raise CommandError("preview-cell <x> <y> 형식으로 0부터 시작하는 좌표를 입력하세요.")
+        preview = window.placement_preview_window
+        if preview is None or not preview.isVisible():
+            raise CommandError("preview 명령으로 먼저 배치 미리보기를 여세요.")
+        if preview.refresh_timer.isActive():
+            preview.refresh_timer.stop()
+            preview.refresh_preview()
+        inspection = preview.canvas.inspection
+        if inspection is None:
+            raise CommandError("먼저 이미지 또는 프로젝트를 여세요.")
+        position = int(parts[0]), int(parts[1])
+        result = inspection.result
+        if position[0] >= result.width or position[1] >= result.height:
+            raise CommandError("좌표가 미리보기 범위를 벗어났습니다.")
+        return {"family": result.family, "pattern": result.pattern_name, **inspection.at(position)}
     if command == "capture":
         return _capture(window, argument)
     if command == "capture-preview":
