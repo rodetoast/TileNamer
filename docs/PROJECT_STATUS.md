@@ -16,6 +16,14 @@
 
 ## 개발과 검증
 
+### STL V3 UI/UX와 승인 제품 아이콘 (2026-12-11)
+
+- 승인 기준 `a576554`, 구현 [08f6e22](https://github.com/rodetoast/TileNamer/commit/08f6e228332202c98b858a83a96d70e6189553a7), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [Windows 실제 화면](ui-reviews/stl-v3/README.md)과 [승인 디자인](design-references/stl-v3/README.md).
+- PySide6 3분할을 유지하고 파일·검수·출력 동작, 타일시트 맞춤/확대, 격자 원점·레이어 픽셀 보정을 구분했다. Southpaw Light/Dark와 Pretendard Variable(OFL)을 적용했다. 제품 PNG와 ICO(16/24/32/48/64/128/256)는 승인 RGBA 원본의 해상도별 파생본이다.
+- 배치 상세 기본 접힘, 역할과 셀의 집계 단위, 누락·크기 불일치·대체/대체 경고의 구분을 적용했다. 예시·진단 표시와 저장 설정은 독립이다. 도움말을 갱신했고 진단 복사, `--version`, 읽기 전용 `--diagnostics`, 경로와 원본이 제외된 로컬 회전 작업 기록을 추가했다.
+- Windows 150%에서 실제 Qt 소스 창과 제목 표시줄 아이콘, 최소 창, 합성 Aseprite 두 레이어 전환, 타일 등록과 PNG 4개 출력, Light/Dark와 배치 상세를 확인했다. `--check`, `--version`, `--diagnostics` 및 diff 검사 통과. 관련 197개 중 196개가 통과했고, 옛 레이어 열 제목 기대값을 바로잡은 뒤 해당 검증을 포함한 최종 10개가 통과했다. 최종 UI 경로 재검증에서도 해당 단일 기대값 외 실패는 없었다.
+- 출력 안전성 모듈, 타일 규칙·RGBA·프로젝트 v9·Aseprite 및 `tilenamer` 계약은 유지했다. 다른 DPI, 작업표시줄/바로가기, 런처 아이콘 교체와 패키지 실행은 미검증이다. 운영 Rod19의 v0.1.6 RC3에 배포하지 않았다.
+
 ### STL V3 출력 안전성 (2026-12-11)
 
 - 개발 브랜치 `codex/stl-v3-export-safety-20261211`, 기준 `26819e0`, 구현 [b993501](https://github.com/rodetoast/TileNamer/commit/b993501d1562788b53ff751080c28ca5661d6001). [부분 저장 조사 근거](https://github.com/rodetoast/TileNamer/blob/5b4c93c227dfa68bbb848f07215da88b865ff191/docs/ui-reviews/stl-v3-baseline/README.md).
