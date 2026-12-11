@@ -16,6 +16,14 @@
 
 ## 개발과 검증
 
+### STL V3 수동 테스트 후속 2A (2026-12-11)
+
+- 기준 `19b48f0`, [구현 커밋](https://github.com/rodetoast/TileNamer/commit/77ab229f8674cb246e66ebc5a6b1dd64a5cc7786), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [좌표별 판정 근거와 미리보기 화면](ui-reviews/stl-v3-manual-followup-2a/README.md).
+- 기존 참조 규칙에 따른 선택 역할, 허용 대체, 경고 대체와 멀티셀 점유를 확인했다. 뒤에서 배치된 멀티셀 타일이 앞선 좌표를 채운 뒤에도 그 좌표에 남아 있던 진단을 최종 점유 기준으로 제거했다. 기준 소스와 합성 후보 조합 1,400개를 비교해 실제 배치가 모두 동일하고 오래된 진단 32건만 제거됐음을 확인했다.
+- 직접 등록 역할 수와 실제 배치 논리 셀을 구분하고, 상세와 툴팁에 요구 역할·실제 사용 역할·점유 또는 대체 근거를 표시한다. 선택한 위치에 보라색 테두리를 유지하고, 원본 위치 탐색과 예시·진단의 독립성을 보존한다. 개발자 명령 `load-project`, `preview-cell`로 기존 프로젝트의 좌표 판정을 조회할 수 있다.
+- 관련 테스트 156개, 요약 변경 후 87개, 탐색 문구 보완 후 선별 8개를 통과했다. `compileall`과 diff 검사 통과. 합성 프로젝트의 실제 Qt 위젯을 offscreen으로 캡처했으며, 물리 입력·네이티브 화면과 별도 PC는 이번 검증 범위 밖이다.
+- 운영 v0.1.6 RC3 / Rod19, 프로젝트 v9, 타일 규칙, Aseprite 연동, 출력 안전성, 사용자 설정 및 `tilenamer`를 유지했다.
+
 ### STL V3 수동 테스트 후속 1차 (2026-12-11)
 
 - 기준 `5acd1bf`, [구현 커밋](https://github.com/rodetoast/TileNamer/commit/765ae659e338ce906073f95f0583271dfe27a275), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [Windows 화면과 재현 기록](ui-reviews/stl-v3-manual-followup/README.md) 및 [개발자 콘솔·CLI 사용법](../README.md#개발자-콘솔과-cli).
