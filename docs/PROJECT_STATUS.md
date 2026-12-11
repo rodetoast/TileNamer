@@ -16,6 +16,14 @@
 
 ## 개발과 검증
 
+### STL V3 UI Polish (2026-12-11)
+
+- 승인 기준 `ca833b3`, 구현 [`7332a42`](https://github.com/rodetoast/TileNamer/commit/7332a42d1cb684944e62cb1fea97de192d223b3d), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [실제 Windows 화면 7장](ui-reviews/stl-v3-polish/README.md).
+- 셀별 반복 선택선과 중첩 테두리를 줄이고 등록 제목과 수량을 정렬했다. 레이어 목록은 펼친 행에 맞춰 최대 다섯 행 높이로 표시하고, 추가 행은 스크롤로 확인한다. 격자·보정 입력의 범위, 스핀 조작, 기존 휠 보호를 유지했다.
+- 배치 상세를 상태·역할·셀 표로 변경했다. 상태만 의미별 색상을 적용하고 긴 역할명은 툴팁에 보존한다. 기본 접힘과 제한 높이, 집계, 오버레이 독립성은 유지했다. 도움말에 합성 설명 그림을 추가하고 진단은 실제 report의 결과·수량을 정렬해 표시한다. JSON 복사와 기록 폴더 접근을 유지했다.
+- 관련 테스트 98개, `main.py --check`, `--diagnostics`, diff 검사 통과. Windows 150%에서 합성 두 레이어의 표시 전환, 원본 해시 일치, PNG 4개 출력, Light/Dark 작업 공간과 배치 상세를 확인했다. 최소 창의 스핀 입력 접근과 닫힌 입력의 휠 무변경은 Qt 테스트를 포함한다. 열린 콤보는 기존 팝업 경로를 유지한다. 다른 배율·독립 PC·운영 EXE는 이번에 재검증하지 않았다.
+- 출력 안전성·타일 규칙·Aseprite·v9 프로젝트·기존 설정·승인 아이콘·app_id `tilenamer`를 유지했다. 운영 기준은 Rod19의 v0.1.6 RC3다.
+
 ### STL V3 UI/UX와 승인 제품 아이콘 (2026-12-11)
 
 - 승인 기준 `a576554`, 구현 [08f6e22](https://github.com/rodetoast/TileNamer/commit/08f6e228332202c98b858a83a96d70e6189553a7), 개발 브랜치 `codex/stl-v3-export-safety-20261211`. [Windows 실제 화면](ui-reviews/stl-v3/README.md)과 [승인 디자인](design-references/stl-v3/README.md).
